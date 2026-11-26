@@ -2,16 +2,98 @@ package http
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/domain"
 )
+
+func TestClientWithCAUsesOnlyTheSuppliedFleetTrustAnchor(t *testing.T) {
+	serverCertificate, serverCA := newFleetCATestCertificate(t)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(response())
+	}))
+	server.TLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{serverCertificate}}
+	server.StartTLS()
+	defer server.Close()
+
+	trustedFile := t.TempDir() + "/fleet-ca.pem"
+	if err := os.WriteFile(trustedFile, serverCA, 0600); err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClientWithCA(&http.Client{Timeout: 5 * time.Second}, trustedFile)
+	if err != nil {
+		t.Fatalf("NewClientWithCA(): %v", err)
+	}
+	origin, _ := domain.ParseOrigin(server.URL)
+	request := domain.ExchangeRequest{AttemptID: "11111111-1111-4111-8111-111111111111", AgentID: "22222222-2222-4222-8222-222222222222", InvitationToken: "invite", RecoveryProof: strings.Repeat("p", 32)}
+	if _, err := client.Exchange(context.Background(), origin, request); err != nil {
+		t.Fatalf("trusted Fleet exchange: %v", err)
+	}
+
+	_, wrongCA := newFleetCATestCertificate(t)
+	wrongFile := t.TempDir() + "/wrong-ca.pem"
+	if err := os.WriteFile(wrongFile, wrongCA, 0600); err != nil {
+		t.Fatal(err)
+	}
+	untrustedClient, err := NewClientWithCA(&http.Client{Timeout: 5 * time.Second}, wrongFile)
+	if err != nil {
+		t.Fatalf("NewClientWithCA(wrong CA): %v", err)
+	}
+	if _, err := untrustedClient.Exchange(context.Background(), origin, request); err == nil || !strings.Contains(err.Error(), "certificate") {
+		t.Fatalf("wrong Fleet CA error=%v, want TLS verification failure", err)
+	}
+}
+
+func newFleetCATestCertificate(t *testing.T) (tls.Certificate, []byte) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(now.UnixNano()), Subject: pkix.Name{CommonName: "Fleet test CA"},
+		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true, IsCA: true,
+		DNSNames: []string{"localhost"}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificatePEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyPEM, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyBytes := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyPEM})
+	pair, err := tls.X509KeyPair(certificatePEM, keyBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pair, certificatePEM
+}
 
 func TestClientUsesContractExchangeAndRecoveryRoutesAndNoStore(t *testing.T) {
 	var exchangeBody, recoveryBody string
@@ -157,5 +239,114 @@ func TestProblemErrorClassifiesOnlyAmbiguousResponsesAsUncertain(t *testing.T) {
 		if got := (ProblemError{Status: test.status}).OutcomeUncertain(); got != test.uncertain {
 			t.Errorf("status %d uncertain=%t, want %t", test.status, got, test.uncertain)
 		}
+	}
+}
+
+func TestClientWithCAReplacesExistingTrustRoots(t *testing.T) {
+	_, existingCA := newFleetCATestCertificate(t)
+	_, customCA := newFleetCATestCertificate(t)
+
+	existingRoots := x509.NewCertPool()
+	if !existingRoots.AppendCertsFromPEM(existingCA) {
+		t.Fatal("load existing trust roots")
+	}
+
+	customRoots := x509.NewCertPool()
+	if !customRoots.AppendCertsFromPEM(customCA) {
+		t.Fatal("load custom trust roots")
+	}
+
+	caFile := t.TempDir() + "/fleet-ca.pem"
+	if err := os.WriteFile(caFile, customCA, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	originalTransport := &http.Transport{
+		TLSClientConfig: &tls.Config{
+			RootCAs: existingRoots,
+		},
+	}
+
+	client, err := NewClientWithCA(
+		&http.Client{Transport: originalTransport},
+		caFile,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	transport := client.(httpClient).client.Transport.(*http.Transport)
+
+	if !transport.TLSClientConfig.RootCAs.Equal(customRoots) {
+		t.Fatal("custom CA must replace all existing trust roots")
+	}
+
+	if !originalTransport.TLSClientConfig.RootCAs.Equal(existingRoots) {
+		t.Fatal("original transport must remain unchanged")
+	}
+}
+
+func TestClientWithCARejectsInvalidFiles(t *testing.T) {
+	dir := t.TempDir()
+
+	invalidFile := dir + "/invalid.pem"
+	if err := os.WriteFile(invalidFile, []byte("invalid PEM"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	emptyFile := dir + "/empty.pem"
+	if err := os.WriteFile(emptyFile, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name string
+		path string
+	}{
+		{"missing", dir + "/missing.pem"},
+		{"invalid", invalidFile},
+		{"empty", emptyFile},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := NewClientWithCA(nil, tc.path); err == nil {
+				t.Fatal("expected invalid CA file to be rejected")
+			}
+		})
+	}
+}
+
+func TestClientWithoutCAUsesDefaultTrust(t *testing.T) {
+	client, err := NewClientWithCA(nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	adapter := client.(httpClient)
+
+	if adapter.client.Transport != nil {
+		t.Fatal("expected default HTTP transport without custom CA")
+	}
+}
+
+func TestClientWithCARejectsInsecureTLS(t *testing.T) {
+	_, ca := newFleetCATestCertificate(t)
+
+	caFile := t.TempDir() + "/fleet-ca.pem"
+	if err := os.WriteFile(caFile, ca, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	client := &http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				InsecureSkipVerify: true,
+			},
+		},
+	}
+
+	if _, err := NewClientWithCA(client, caFile); err == nil {
+		t.Fatal("expected insecure TLS configuration to be rejected")
 	}
 }
