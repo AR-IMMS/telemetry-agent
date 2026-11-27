@@ -93,14 +93,14 @@ func TestRunEnrollmentFleetUsesHiddenInvitationAndExplicitProvisioning(t *testin
 	prompted := false
 	deps := dependencies{
 		readFleetInvitationToken: func(_ io.Writer) (string, error) { prompted = true; return "invitation-secret", nil },
-		runFleetEnrollment: func(_ context.Context, statePath, origin, invitation string, resume bool) (fleetdomain.Result, error) {
+		runFleetEnrollment: func(_ context.Context, statePath, origin, invitation, caFile string, resume, reEnroll bool) (fleetdomain.Result, error) {
 			gotState, gotOrigin, gotInvitation = statePath, origin, invitation
-			if resume {
+			if resume || reEnroll || caFile != "" {
 				t.Fatal("unexpected Fleet resume mode")
 			}
 			return fleetdomain.Result{AgentID: "agent-id", NodeID: "node-id", CredentialID: "credential-id", CredentialScope: "opamp.connect", OpAMPEndpoint: "wss://fleet.example/opamp"}, nil
 		},
-		provisionFleetSupervisor: func(_ string, endpoint string) error { provisionedEndpoint = endpoint; return nil },
+		provisionFleetSupervisor: func(_ string, endpoint, caFile string) error { provisionedEndpoint = endpoint; return nil },
 	}
 	var stdout, stderr bytes.Buffer
 	code := runEnrollment(context.Background(), []string{"--fleet-origin", "https://fleet.example", "--state-path", "state.db", "--provision-supervisor"}, &stdout, &stderr, deps)
@@ -123,10 +123,10 @@ func TestRunEnrollmentFleetResumeDoesNotPromptForInvitation(t *testing.T) {
 	called := false
 	deps := dependencies{
 		readFleetInvitationToken: func(io.Writer) (string, error) { prompted = true; return "secret", nil },
-		runFleetEnrollment: func(_ context.Context, _ string, origin, invitation string, resume bool) (fleetdomain.Result, error) {
+		runFleetEnrollment: func(_ context.Context, _ string, origin, invitation, caFile string, resume, reEnroll bool) (fleetdomain.Result, error) {
 			called = true
-			if !resume || invitation != "" || origin != "https://fleet.example" {
-				t.Fatalf("Fleet resume args origin=%q invitation=%q resume=%v", origin, invitation, resume)
+			if !resume || reEnroll || invitation != "" || origin != "https://fleet.example" {
+				t.Fatalf("Fleet resume args origin=%q invitation=%q resume=%v reenroll=%v", origin, invitation, resume, reEnroll)
 			}
 			return fleetdomain.Result{AgentID: "agent-id", NodeID: "node-id", OpAMPEndpoint: "wss://fleet.example/opamp"}, nil
 		},
@@ -135,5 +135,44 @@ func TestRunEnrollmentFleetResumeDoesNotPromptForInvitation(t *testing.T) {
 	code := runEnrollment(context.Background(), []string{"--resume", "--fleet-origin", "https://fleet.example"}, &stdout, &stderr, deps)
 	if code != 0 || !called || prompted {
 		t.Fatalf("runEnrollment()=%d called=%v prompted=%v stderr=%q", code, called, prompted, stderr.String())
+	}
+}
+
+func TestRunEnrollmentFleetReEnrollmentPromptsForFreshInvitation(t *testing.T) {
+	prompted := false
+	called := false
+	deps := dependencies{
+		readFleetInvitationToken: func(io.Writer) (string, error) { prompted = true; return "fresh-invitation", nil },
+		runFleetEnrollment: func(_ context.Context, _ string, origin, invitation, caFile string, resume, reEnroll bool) (fleetdomain.Result, error) {
+			called = true
+			if resume || !reEnroll || origin != "https://fleet.example" || invitation != "fresh-invitation" {
+				t.Fatalf("Fleet re-enrollment args origin=%q invitation=%q resume=%v reenroll=%v", origin, invitation, resume, reEnroll)
+			}
+			return fleetdomain.Result{AgentID: "agent-id", NodeID: "node-id", CredentialID: "new-credential", OpAMPEndpoint: "wss://fleet.example/opamp"}, nil
+		},
+	}
+	var stdout, stderr bytes.Buffer
+	code := runEnrollment(context.Background(), []string{"--re-enroll", "--fleet-origin", "https://fleet.example"}, &stdout, &stderr, deps)
+	if code != 0 || !called || !prompted {
+		t.Fatalf("Fleet re-enrollment code=%d called=%v prompted=%v stderr=%q", code, called, prompted, stderr.String())
+	}
+}
+
+func TestRunEnrollmentFleetAcceptsExplicitFleetCAFile(t *testing.T) {
+	called := false
+	deps := dependencies{
+		readFleetInvitationToken: func(io.Writer) (string, error) { return "invitation", nil },
+		runFleetEnrollment: func(_ context.Context, _ string, origin, invitation, caFile string, resume, reEnroll bool) (fleetdomain.Result, error) {
+			called = true
+			if resume || reEnroll || origin != "https://fleet.example" || invitation != "invitation" || caFile != "fleet-ca.pem" {
+				t.Fatalf("Fleet enrollment args origin=%q invitation=%q caFile=%q resume=%v reenroll=%v", origin, invitation, caFile, resume, reEnroll)
+			}
+			return fleetdomain.Result{AgentID: "agent-id", NodeID: "node-id", CredentialID: "credential-id", OpAMPEndpoint: "wss://fleet.example/opamp"}, nil
+		},
+	}
+	var stdout, stderr bytes.Buffer
+	code := runEnrollment(context.Background(), []string{"--fleet-origin", "https://fleet.example", "--fleet-ca-file", "fleet-ca.pem"}, &stdout, &stderr, deps)
+	if code != 0 || !called {
+		t.Fatalf("Fleet CA file enrollment code=%d called=%v stderr=%q", code, called, stderr.String())
 	}
 }

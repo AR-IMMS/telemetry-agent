@@ -16,9 +16,9 @@ import (
 	fleetenrollment "github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/application"
 	fleetdomain "github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/domain"
 	"github.com/ar-imms/telemetry-agent/internal/runtime/collector/supervisor"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/opamp"
+	opampsupervisorconfig "github.com/ar-imms/telemetry-agent/internal/runtime/opamp"
 	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/process"
+	processowner "github.com/ar-imms/telemetry-agent/internal/runtime/process"
 )
 
 const managedSupervisorStartupTimeout = 30 * time.Second
@@ -95,6 +95,10 @@ func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReferenc
 	environment := []string{"OTEL_GATEWAY_ENDPOINT=" + collector.GatewayEndpoint}
 	if collector.OTLPTokenFile != "" {
 		environment = append(environment, "AR_IMMS_OTLP_TOKEN_FILE="+collector.OTLPTokenFile)
+		environment = append(
+			environment,
+			"AR_IMMS_OTLP_CA_FILE="+collector.OTLPCAFile,
+		)
 	}
 	go func() {
 		processDone <- processowner.Run(processContext, processowner.Options{

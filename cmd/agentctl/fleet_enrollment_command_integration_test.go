@@ -204,7 +204,7 @@ func TestFleetEnrollmentRecoversCommittedExchangeAfterCommandRestart(t *testing.
 	}))
 	defer server.Close()
 
-	if _, err := runAgentFleetEnrollment(context.Background(), statePath, server.URL, invitation, false); err == nil {
+	if _, err := runAgentFleetEnrollment(context.Background(), statePath, server.URL, invitation, "", false, false); err == nil {
 		t.Fatal("initial command unexpectedly recovered while Fleet recovery was unavailable")
 	}
 	attempt, err := repository.LoadAttempt()
@@ -218,7 +218,7 @@ func TestFleetEnrollmentRecoversCommittedExchangeAfterCommandRestart(t *testing.
 		t.Fatal("restart state did not retain the matching recovery proof in protected storage")
 	}
 
-	result, err := runAgentFleetEnrollment(context.Background(), statePath, server.URL, "", true)
+	result, err := runAgentFleetEnrollment(context.Background(), statePath, server.URL, "", "", true, false)
 	if err != nil {
 		t.Fatalf("resumed command after restart: %v", err)
 	}

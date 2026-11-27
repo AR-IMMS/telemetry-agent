@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/ar-imms/telemetry-agent/internal/agentstate"
-	"github.com/ar-imms/telemetry-agent/internal/identity/host"
+	identity "github.com/ar-imms/telemetry-agent/internal/identity/host"
 	"github.com/ar-imms/telemetry-agent/internal/runtime/bootstrap"
 	config "github.com/ar-imms/telemetry-agent/internal/runtime/collector/configuration"
 	collectordomain "github.com/ar-imms/telemetry-agent/internal/runtime/collector/domain"
@@ -28,7 +28,10 @@ type Options struct {
 	SourceBinaryPath string
 	ConfigRoot       string
 	GatewayEndpoint  string
-	HealthEndpoint   string
+	// OTLPCAFile optionally specifies the exclusive CA trust
+	// bundle used for OTLP Ingress TLS verification.
+	OTLPCAFile     string
+	HealthEndpoint string
 	// OpAMPServerURL configures the default Supervisor owner on a new
 	// installation. A new install requires this unless DisableSupervisor is set.
 	OpAMPServerURL string
@@ -158,6 +161,10 @@ func (i Installer) Install(
 	}
 	if options.DisableSupervisor && options.OpAMPServerURL != "" {
 		return Layout{}, fmt.Errorf("OpAMP Supervisor cannot be disabled while an OpAMP endpoint is configured")
+	}
+	otlpCAFile, err := resolveOTLPCAFile(options.OTLPCAFile)
+	if err != nil {
+		return Layout{}, err
 	}
 
 	layout, err := i.layoutFor(options.Platform)
@@ -329,6 +336,7 @@ func (i Installer) Install(
 			ConfigPath:      result.ConfigPath,
 			GatewayEndpoint: options.GatewayEndpoint,
 			HealthEndpoint:  options.HealthEndpoint,
+			OTLPCAFile:      otlpCAFile,
 		}
 		state.Supervisor = opampdomain.SupervisorContext{
 			BinaryPath: supervisorBinaryPath, ConfigurationPath: layout.SupervisorConfigurationPath,

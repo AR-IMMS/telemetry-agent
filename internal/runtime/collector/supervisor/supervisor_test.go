@@ -364,7 +364,7 @@ func TestOptionsValidateRejectsMissingGatewayEndpoint(t *testing.T) {
 	}
 }
 
-func TestRunWithPassesGatewayEndpointAndProtectedTokenPathToChild(t *testing.T) {
+func TestRunWithPassesGatewayEndpointAndProtectedTLSPathsToChild(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -391,6 +391,7 @@ func TestRunWithPassesGatewayEndpointAndProtectedTokenPathToChild(t *testing.T) 
 				HealthEndpoint:  "http://127.0.0.1:13133",
 				GatewayEndpoint: "gateway.example:4317",
 				OTLPTokenFile:   "C:/agent/credentials/otlp-collector.token",
+				OTLPCAFile:      "C:/agent/certs/ingress-ca.pem",
 				StartupTimeout:  30 * time.Second,
 				ShutdownTimeout: time.Second,
 			},
@@ -404,6 +405,7 @@ func TestRunWithPassesGatewayEndpointAndProtectedTokenPathToChild(t *testing.T) 
 		want := []string{
 			"OTEL_GATEWAY_ENDPOINT=gateway.example:4317",
 			"AR_IMMS_OTLP_TOKEN_FILE=C:/agent/credentials/otlp-collector.token",
+			"AR_IMMS_OTLP_CA_FILE=C:/agent/certs/ingress-ca.pem",
 		}
 
 		if !reflect.DeepEqual(options.Environment, want) {

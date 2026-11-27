@@ -16,10 +16,12 @@ import (
 	inventoryapp "github.com/ar-imms/telemetry-agent/internal/inventory/observation/application"
 	inventorydomain "github.com/ar-imms/telemetry-agent/internal/inventory/observation/domain"
 	"github.com/ar-imms/telemetry-agent/internal/runtime/bootstrap"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/dependencies"
+	dependency "github.com/ar-imms/telemetry-agent/internal/runtime/dependencies"
 )
 
-const dependencyEvidenceTimeout = 5 * time.Second
+// dependencyEvidenceTimeout bounds dependency inspection
+// without exhausting the local status request budget.
+const dependencyEvidenceTimeout = time.Second
 
 // newAgentEnvironmentEvidence reads the persisted installation ID and local
 // host evidence without creating identity or asserting Core topology.
@@ -139,6 +141,13 @@ func newAgentHealthEvidenceSources(statePath string) []agenthealth.EvidenceSourc
 			ctx, cancel := context.WithTimeout(parent, dependencyEvidenceTimeout)
 			defer cancel()
 			statuses, err := defaultListDependencyStatuses(ctx)
+			if ctx.Err() != nil {
+				return agenthealth.EvaluateDependencyEvidence(
+					now,
+					nil,
+					false,
+				)
+			}
 			observations := make([]agenthealth.DependencyObservation, 0, len(statuses))
 			for _, result := range statuses {
 				observations = append(observations, dependencyObservation(result))

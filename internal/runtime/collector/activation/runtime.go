@@ -135,6 +135,35 @@ func runCollectorRuntimeWithReconciliation(
 		}
 		return fmt.Errorf("recover interrupted Collector activation: %w", err)
 	}
+	awaitingEnrollment, err := requiresFleetEnrollment(
+		state.Supervisor,
+		fleetEnrollmentStore,
+	)
+	if err != nil {
+		return err
+	}
+
+	if awaitingEnrollment {
+		if healthReporter != nil {
+			healthReporter.Report(runtimecontracts.RuntimeObservation{
+				CollectorState:        runtimecontracts.CollectorStateStopped,
+				DesiredGeneration:     state.DesiredGeneration,
+				ActivatedGeneration:   state.ActivatedGeneration,
+				AppliedGeneration:     state.AppliedGeneration,
+				ObservedAt:            time.Now().UTC(),
+				SupervisorConfigured:  state.Supervisor.Enabled,
+				ConfigurationObserved: true,
+				AwaitingEnrollment:    true,
+			})
+		}
+
+		// Keep the Agent service alive without activating
+		// the managed Collector runtime before enrollment.
+		<-ctx.Done()
+
+		return nil
+	}
+
 	runtimeContext, cancelRuntime := context.WithCancel(ctx)
 	defer cancelRuntime()
 	var reconciliationDone chan error
@@ -164,6 +193,7 @@ func runCollectorRuntimeWithReconciliation(
 			ConfigPath:      collector.ConfigPath,
 			GatewayEndpoint: collector.GatewayEndpoint,
 			OTLPTokenFile:   otlpTokenFile,
+			OTLPCAFile:      collector.OTLPCAFile,
 			HealthEndpoint:  collector.HealthEndpoint,
 			StartupTimeout:  defaultRuntimeStartupTimeout,
 			ShutdownTimeout: defaultRuntimeShutdownTimeout,

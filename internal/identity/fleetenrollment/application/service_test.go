@@ -73,6 +73,52 @@ func TestStartStoresSeparateOTLPCredentialOutsideResult(t *testing.T) {
 	}
 }
 
+func TestReEnrollAppendsAttemptAndReplacesLocalCredentialReferences(t *testing.T) {
+	const agentID = "11111111-1111-4111-8111-111111111111"
+	repository := &memoryAttemptRepository{}
+	credentials := memoryCredentialStore{}
+	firstResponse := validFleetResponse(agentID)
+	firstResponse.OTLPCredential = &domain.OTLPCredential{ID: "otlp-old", Token: "old-otlp-secret", Scope: "otlp.write"}
+	client := &fakeFleetClient{response: firstResponse}
+	service := Service{Repository: repository, Credentials: credentials, Client: client}
+	if _, err := service.Start(context.Background(), "https://fleet.example.test", agentID, "first-invitation"); err != nil {
+		t.Fatalf("initial enrollment: %v", err)
+	}
+	previous, err := repository.LoadAttempt()
+	if err != nil || previous.Status != StatusRegistered {
+		t.Fatalf("initial attempt=%+v err=%v", previous, err)
+	}
+	if _, err := service.Start(context.Background(), "https://fleet.example.test", agentID, "another-invitation"); !errors.Is(err, ErrAttemptExists) {
+		t.Fatalf("ordinary Start after registration=%v, want explicit re-enrollment guard", err)
+	}
+
+	replacementResponse := validFleetResponse(agentID)
+	replacementResponse.CredentialID = "cred-2"
+	replacementResponse.Credential = "new-fleet-secret"
+	replacementResponse.OTLPCredential = &domain.OTLPCredential{ID: "otlp-new", Token: "new-otlp-secret", Scope: "otlp.write"}
+	client.response = replacementResponse
+	result, err := service.ReEnroll(context.Background(), "https://fleet.example.test", agentID, "replacement-invitation")
+	if err != nil {
+		t.Fatalf("ReEnroll(): %v", err)
+	}
+	if result.AgentID != agentID || result.CredentialID != "cred-2" || len(repository.attempts) != 2 {
+		t.Fatalf("replacement result=%+v history=%+v", result, repository.attempts)
+	}
+	current, err := repository.LoadAttempt()
+	if err != nil || current.AttemptID == previous.AttemptID || current.Status != StatusRegistered {
+		t.Fatalf("current replacement attempt=%+v err=%v", current, err)
+	}
+	if _, ok := credentials[previous.CredentialRef]; ok {
+		t.Fatal("replaced OpAMP credential remained in protected local storage")
+	}
+	if _, ok := credentials[previous.OTLPCredentialRef]; ok {
+		t.Fatal("replaced OTLP credential remained in protected local storage")
+	}
+	if credentials[current.CredentialRef] != replacementResponse.Credential || credentials[current.OTLPCredentialRef] != replacementResponse.OTLPCredential.Token {
+		t.Fatal("replacement credentials were not protected under the new attempt")
+	}
+}
+
 func TestStartUsesPersistedProofToRecoverLostExchangeResponse(t *testing.T) {
 	const agentID = "11111111-1111-4111-8111-111111111111"
 	repository := &memoryAttemptRepository{}
@@ -109,36 +155,39 @@ func TestStartRejectsUnexpectedCredentialScopeBeforePersistingCredential(t *test
 }
 
 type memoryAttemptRepository struct {
-	attempt domain.Attempt
-	found   bool
+	attempts []domain.Attempt
 }
 
 func (r *memoryAttemptRepository) LoadAttempt() (domain.Attempt, error) {
-	if !r.found {
+	if len(r.attempts) == 0 {
 		return domain.Attempt{}, ErrNoAttempt
 	}
-	return r.attempt, nil
+	return r.attempts[len(r.attempts)-1], nil
 }
 func (r *memoryAttemptRepository) CreateAttempt(attempt domain.Attempt) error {
-	if r.found {
+	if len(r.attempts) > 0 && r.attempts[len(r.attempts)-1].Status == domain.AttemptPending {
 		return ErrAttemptExists
 	}
-	r.attempt, r.found = attempt, true
+	r.attempts = append(r.attempts, attempt)
 	return nil
 }
 func (r *memoryAttemptRepository) CompleteAttempt(id string, result domain.Result) error {
-	if !r.found || r.attempt.AttemptID != id {
-		return errors.New("attempt mismatch")
+	for index := range r.attempts {
+		if r.attempts[index].AttemptID == id {
+			r.attempts[index].Status, r.attempts[index].Result = StatusRegistered, &result
+			return nil
+		}
 	}
-	r.attempt.Status, r.attempt.Result = StatusRegistered, &result
-	return nil
+	return errors.New("attempt mismatch")
 }
 func (r *memoryAttemptRepository) FailAttempt(id, code string) error {
-	if !r.found || r.attempt.AttemptID != id {
-		return errors.New("attempt mismatch")
+	for index := range r.attempts {
+		if r.attempts[index].AttemptID == id {
+			r.attempts[index].Status, r.attempts[index].FailureCode = StatusFailed, code
+			return nil
+		}
 	}
-	r.attempt.Status, r.attempt.FailureCode = StatusFailed, code
-	return nil
+	return errors.New("attempt mismatch")
 }
 
 type memoryCredentialStore map[string]string

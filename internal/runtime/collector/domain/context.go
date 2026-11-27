@@ -8,4 +8,7 @@ type CollectorContext struct {
 	ConfigPath      string `json:"configPath"`
 	GatewayEndpoint string `json:"gatewayEndpoint"`
 	HealthEndpoint  string `json:"healthEndpoint"`
+
+	// OTLPCAFile optionally identifies the explicit OTLP server trust bundle.
+	OTLPCAFile string `json:"otlpCAFile,omitempty"`
 }

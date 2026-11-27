@@ -37,30 +37,42 @@ func loadConfig(getenv func(string) string) (config, error) {
 		fleetKeyFile:   strings.TrimSpace(getenv("OTLP_INGRESS_FLEET_CLIENT_KEY_FILE")),
 		gatewayOrigin:  strings.TrimSpace(getenv("OTLP_INGRESS_GATEWAY_ORIGIN")),
 	}
-	for _, value := range []string{c.listenAddress, c.serverCertFile, c.serverKeyFile, c.fleetOrigin, c.fleetCAFile, c.fleetCertFile, c.fleetKeyFile, c.gatewayOrigin} {
+	for _, value := range []string{c.listenAddress, c.serverCertFile, c.serverKeyFile, c.fleetOrigin, c.fleetCertFile, c.fleetKeyFile, c.gatewayOrigin} {
 		if value == "" {
-			return config{}, fmt.Errorf("all OTLP ingress listener, TLS, Fleet, and Gateway settings are required")
+			return config{}, fmt.Errorf("required OTLP ingress listener, TLS, Fleet, or Gateway setting is missing")
 		}
 	}
 	return c, nil
 }
 
-func (c config) handler() (http.Handler, error) {
-	caPEM, err := os.ReadFile(c.fleetCAFile)
-	if err != nil {
-		return nil, fmt.Errorf("read Fleet trust root: %w", err)
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(caPEM) {
-		return nil, fmt.Errorf("Fleet trust root is invalid")
+// fleetHTTPClient builds the authenticated client for Fleet requests.
+func (c config) fleetHTTPClient() (*http.Client, error) {
+	// Nil RootCAs selects runtime default roots. A configured CA replaces them.
+	var roots *x509.CertPool
+	if c.fleetCAFile != "" {
+		caPEM, err := os.ReadFile(c.fleetCAFile)
+		if err != nil {
+			return nil, fmt.Errorf("read Fleet trust root: %w", err)
+		}
+		roots = x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(caPEM) {
+			return nil, fmt.Errorf("Fleet trust root is invalid")
+		}
 	}
 	clientCertificate, err := tls.LoadX509KeyPair(c.fleetCertFile, c.fleetKeyFile)
 	if err != nil {
 		return nil, fmt.Errorf("load Fleet client certificate: %w", err)
 	}
-	fleetClient := &http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{
+	return &http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, Certificates: []tls.Certificate{clientCertificate}},
-	}}
+	}}, nil
+}
+
+func (c config) handler() (http.Handler, error) {
+	fleetClient, err := c.fleetHTTPClient()
+	if err != nil {
+		return nil, err
+	}
 	verifier, err := ingress.NewFleetVerifier(c.fleetOrigin, fleetClient)
 	if err != nil {
 		return nil, err

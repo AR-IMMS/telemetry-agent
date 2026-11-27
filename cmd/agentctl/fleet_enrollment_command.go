@@ -20,14 +20,18 @@ import (
 
 const fleetEnrollmentRequestTimeout = 15 * time.Second
 
-type fleetEnrollmentRunFunc func(context.Context, string, string, string, bool) (domain.Result, error)
-type fleetSupervisorProvisionFunc func(string, string) error
+type fleetEnrollmentRunFunc func(context.Context, string, string, string, string, bool, bool) (domain.Result, error)
+type fleetSupervisorProvisionFunc func(string, string, string) error
 
-func runAgentFleetEnrollment(ctx context.Context, statePath, origin, invitationToken string, resume bool) (domain.Result, error) {
+func runAgentFleetEnrollment(ctx context.Context, statePath, origin, invitationToken, fleetCAFile string, resume, reEnroll bool) (domain.Result, error) {
+	client, err := fleethttp.NewClientWithCA(&http.Client{Timeout: fleetEnrollmentRequestTimeout}, fleetCAFile)
+	if err != nil {
+		return domain.Result{}, fmt.Errorf("configure Fleet TLS trust: %w", err)
+	}
 	service := application.Service{
 		Repository:  newAgentFleetEnrollmentStore(statePath),
 		Credentials: credentialstore.New(statePath),
-		Client:      fleethttp.NewClient(&http.Client{Timeout: fleetEnrollmentRequestTimeout}),
+		Client:      client,
 	}
 	if resume {
 		return service.Resume(ctx)
@@ -36,10 +40,13 @@ func runAgentFleetEnrollment(ctx context.Context, statePath, origin, invitationT
 	if err != nil {
 		return domain.Result{}, fmt.Errorf("load Agent installation identity: %w", err)
 	}
+	if reEnroll {
+		return service.ReEnroll(ctx, origin, installationID.String(), invitationToken)
+	}
 	return service.Start(ctx, origin, installationID.String(), invitationToken)
 }
 
-func provisionFleetSupervisor(statePath, endpoint string) error {
+func provisionFleetSupervisor(statePath, endpoint, fleetCAFile string) error {
 	if err := agentservice.ValidateOpAMPServerURL(endpoint); err != nil {
 		return fmt.Errorf("validate Fleet OpAMP endpoint: %w", err)
 	}
@@ -50,6 +57,7 @@ func provisionFleetSupervisor(statePath, endpoint string) error {
 		}
 		state.Supervisor.OpAMPServerURL = endpoint
 		state.Supervisor.CredentialSource = opampdomain.CredentialSourceFleet
+		state.Supervisor.ServerCAFile = strings.TrimSpace(fleetCAFile)
 		return nil
 	})
 	if err != nil {

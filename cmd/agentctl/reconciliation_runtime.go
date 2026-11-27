@@ -14,17 +14,17 @@ import (
 	agenthealth "github.com/ar-imms/telemetry-agent/internal/health"
 	enrollment "github.com/ar-imms/telemetry-agent/internal/identity/enrollment/application"
 	fleetenrollment "github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/application"
-	"github.com/ar-imms/telemetry-agent/internal/identity/host"
+	identity "github.com/ar-imms/telemetry-agent/internal/identity/host"
 	definitionapp "github.com/ar-imms/telemetry-agent/internal/monitoring/profiles/definitions/application"
 	monitoringdomain "github.com/ar-imms/telemetry-agent/internal/monitoring/profiles/domain"
 	"github.com/ar-imms/telemetry-agent/internal/platform/events"
 	"github.com/ar-imms/telemetry-agent/internal/runtime/bootstrap"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/collector"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/collector/activation"
+	collectorruntime "github.com/ar-imms/telemetry-agent/internal/runtime/collector"
+	agentlifecycle "github.com/ar-imms/telemetry-agent/internal/runtime/collector/activation"
 	activationapp "github.com/ar-imms/telemetry-agent/internal/runtime/collector/activation/application"
 	config "github.com/ar-imms/telemetry-agent/internal/runtime/collector/configuration"
 	runtimecontracts "github.com/ar-imms/telemetry-agent/internal/runtime/collector/contracts"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/dependencies"
+	dependency "github.com/ar-imms/telemetry-agent/internal/runtime/dependencies"
 )
 
 type runtimeBaseline struct {
@@ -193,6 +193,10 @@ func newRuntimeReconciliationController(statePath string, runner bootstrap.Comma
 	options := agentlifecycle.CollectorConfigurationOptions{Platform: baseline.platform, Catalog: baseline.dependencies, Layers: baseline.layers, AdditionalBaselineInputs: additionalBaselineInputs, BinaryPath: state.Collector.BinaryPath, ConfigPath: state.Collector.ConfigPath, ValidationEnvironment: []string{"OTEL_GATEWAY_ENDPOINT=" + state.Collector.GatewayEndpoint}, Runner: runner, GatewayRepository: baseline.gateways}
 	if baseline.otlpTokenFile != "" {
 		options.ValidationEnvironment = append(options.ValidationEnvironment, "AR_IMMS_OTLP_TOKEN_FILE="+baseline.otlpTokenFile)
+		options.ValidationEnvironment = append(
+			options.ValidationEnvironment,
+			"AR_IMMS_OTLP_CA_FILE="+state.Collector.OTLPCAFile,
+		)
 	}
 	reconciliationRepository := app.NewReconciliationRepository(statePath)
 	recordRecoveryFailure := func(state agentstate.State) error {

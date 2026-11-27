@@ -25,15 +25,17 @@ func runEnrollment(ctx context.Context, args []string, stdout, stderr io.Writer,
 	flags.SetOutput(stderr)
 	coreOrigin := flags.String("core-origin", "", "trusted HTTPS AR-IMMS Core origin")
 	fleetOrigin := flags.String("fleet-origin", "", "trusted HTTPS Fleet origin; selects Fleet-owned registration")
+	fleetCAFile := flags.String("fleet-ca-file", "", "additional Fleet CA PEM file for enrollment and Supervisor TLS")
 	statePath := flags.String("state-path", agentservice.DefaultStatePath(), "Agent operational state database path")
 	resume := flags.Bool("resume", false, "resume the durable pending enrollment attempt")
 	reEnroll := flags.Bool("re-enroll", false, "start a new enrollment after an authorized Core revocation")
 	provisionSupervisor := flags.Bool("provision-supervisor", false, "explicitly set the installed Supervisor endpoint to Fleet after enrollment")
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: agentctl enroll --core-origin https://core.example [--state-path state.db]")
-		fmt.Fprintln(stderr, "       agentctl enroll --fleet-origin https://fleet.example [--provision-supervisor] [--state-path state.db]")
+		fmt.Fprintln(stderr, "       agentctl enroll --fleet-origin https://fleet.example [--fleet-ca-file ca.pem] [--provision-supervisor] [--state-path state.db]")
 		fmt.Fprintln(stderr, "       agentctl enroll --resume [--core-origin https://core.example | --fleet-origin https://fleet.example]")
 		fmt.Fprintln(stderr, "       agentctl enroll --re-enroll --core-origin https://core.example [--state-path state.db]")
+		fmt.Fprintln(stderr, "       agentctl enroll --re-enroll --fleet-origin https://fleet.example [--fleet-ca-file ca.pem] [--provision-supervisor]")
 		flags.PrintDefaults()
 	}
 	if err := parseCompatibilityFlags(flags, args); err != nil {
@@ -56,10 +58,6 @@ func runEnrollment(ctx context.Context, args []string, stdout, stderr io.Writer,
 	if !*resume && coreSelected == fleetSelected {
 		fmt.Fprintln(stderr, "usage error: choose exactly one of --core-origin or --fleet-origin")
 		flags.Usage()
-		return 2
-	}
-	if *reEnroll && fleetSelected {
-		fmt.Fprintln(stderr, "usage error: Fleet re-enrollment requires a new invitation and is not yet supported by this command")
 		return 2
 	}
 	if *provisionSupervisor && !fleetSelected {
@@ -85,7 +83,7 @@ func runEnrollment(ctx context.Context, args []string, stdout, stderr io.Writer,
 				return 1
 			}
 		}
-		result, err := deps.runFleetEnrollment(ctx, *statePath, strings.TrimSpace(*fleetOrigin), invitation, *resume)
+		result, err := deps.runFleetEnrollment(ctx, *statePath, strings.TrimSpace(*fleetOrigin), invitation, strings.TrimSpace(*fleetCAFile), *resume, *reEnroll)
 		if err != nil {
 			fmt.Fprintf(stderr, "enroll: %v\n", err)
 			return 1
@@ -95,7 +93,7 @@ func runEnrollment(ctx context.Context, args []string, stdout, stderr io.Writer,
 			if provision == nil {
 				provision = provisionFleetSupervisor
 			}
-			if err := provision(*statePath, result.OpAMPEndpoint); err != nil {
+			if err := provision(*statePath, result.OpAMPEndpoint, strings.TrimSpace(*fleetCAFile)); err != nil {
 				fmt.Fprintf(stderr, "enroll: %v\n", err)
 				return 1
 			}

@@ -20,6 +20,9 @@ type Options struct {
 	GatewayEndpoint string
 	// OTLPTokenFile is a protected file path, never the bearer value.
 	OTLPTokenFile string
+	// OTLPCAFile optionally identifies the Collector's
+	// explicit OTLP server trust bundle.
+	OTLPCAFile string
 	// ReadinessBody identifies the exact Collector configuration generation.
 	// When set, readiness requires this body in addition to HTTP 200.
 	ReadinessBody   string
@@ -95,6 +98,10 @@ func runWith(
 	environment := []string{"OTEL_GATEWAY_ENDPOINT=" + strings.TrimSpace(options.GatewayEndpoint)}
 	if options.OTLPTokenFile != "" {
 		environment = append(environment, "AR_IMMS_OTLP_TOKEN_FILE="+options.OTLPTokenFile)
+		environment = append(
+			environment,
+			"AR_IMMS_OTLP_CA_FILE="+options.OTLPCAFile,
+		)
 	}
 	return runtime.Run(ctx, LaunchOptions{
 		BinaryPath:  options.BinaryPath,

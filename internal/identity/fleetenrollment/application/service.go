@@ -59,6 +59,15 @@ type Service struct {
 
 // Start persists the immutable attempt and recovery proof before the first network request.
 func (s Service) Start(ctx context.Context, originRaw, agentID, invitationToken string) (domain.Result, error) {
+	return s.start(ctx, originRaw, agentID, invitationToken, false)
+}
+
+// ReEnroll starts a fresh invitation exchange only after a prior Fleet attempt registered.
+func (s Service) ReEnroll(ctx context.Context, originRaw, agentID, invitationToken string) (domain.Result, error) {
+	return s.start(ctx, originRaw, agentID, invitationToken, true)
+}
+
+func (s Service) start(ctx context.Context, originRaw, agentID, invitationToken string, reEnroll bool) (domain.Result, error) {
 	if err := s.validate(); err != nil {
 		return domain.Result{}, err
 	}
@@ -72,16 +81,28 @@ func (s Service) Start(ctx context.Context, originRaw, agentID, invitationToken 
 	if strings.TrimSpace(invitationToken) == "" || len(invitationToken) > 4096 {
 		return domain.Result{}, fmt.Errorf("fleet invitation token is required and must be bounded")
 	}
+	var previous *domain.Attempt
 	if existing, err := s.Repository.LoadAttempt(); err == nil {
-		if existing.Status == domain.AttemptPending || existing.Status == domain.AttemptRegistered {
+		if !reEnroll {
+			if existing.Status == domain.AttemptPending || existing.Status == domain.AttemptRegistered {
+				return domain.Result{}, ErrAttemptExists
+			}
+			if existing.Status != domain.AttemptFailed {
+				return domain.Result{}, fmt.Errorf("unknown Fleet enrollment status %q", existing.Status)
+			}
+			return domain.Result{}, ErrAttemptFailed
+		}
+		if existing.Status != domain.AttemptRegistered || existing.Result == nil {
 			return domain.Result{}, ErrAttemptExists
 		}
-		if existing.Status != domain.AttemptFailed {
-			return domain.Result{}, fmt.Errorf("unknown Fleet enrollment status %q", existing.Status)
+		if existing.AgentID != agentID || existing.Origin != origin.String() {
+			return domain.Result{}, fmt.Errorf("Fleet re-enrollment must use the existing installation identity and Fleet origin")
 		}
-		return domain.Result{}, ErrAttemptFailed
+		previous = &existing
 	} else if !errors.Is(err, ErrNoAttempt) {
 		return domain.Result{}, fmt.Errorf("load prior Fleet enrollment attempt: %w", err)
+	} else if reEnroll {
+		return domain.Result{}, ErrNoAttempt
 	}
 
 	entropy := s.Entropy
@@ -116,7 +137,18 @@ func (s Service) Start(ctx context.Context, originRaw, agentID, invitationToken 
 		cleanupErr := errors.Join(s.Credentials.Delete(attempt.InvitationRef), s.Credentials.Delete(attempt.RecoveryProofRef))
 		return domain.Result{}, errors.Join(fmt.Errorf("persist pending Fleet enrollment attempt: %w", err), cleanupErr)
 	}
-	return s.exchangeOrRecover(ctx, attempt)
+	result, err := s.exchangeOrRecover(ctx, attempt)
+	if err != nil || previous == nil {
+		return result, err
+	}
+	cleanupErr := s.Credentials.Delete(previous.CredentialRef)
+	if previous.OTLPCredentialRef != "" {
+		cleanupErr = errors.Join(cleanupErr, s.Credentials.Delete(previous.OTLPCredentialRef))
+	}
+	if cleanupErr != nil {
+		return result, fmt.Errorf("%w: replaced Fleet credential cleanup is pending", ErrEnrollmentCommitted)
+	}
+	return result, nil
 }
 
 // Resume repeats the same exchange and recovery proof from durable state.

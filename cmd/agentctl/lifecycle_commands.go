@@ -10,11 +10,11 @@ import (
 	"strings"
 
 	"github.com/ar-imms/telemetry-agent/internal/agentstate"
-	"github.com/ar-imms/telemetry-agent/internal/identity/host"
+	identity "github.com/ar-imms/telemetry-agent/internal/identity/host"
 	config "github.com/ar-imms/telemetry-agent/internal/runtime/collector/configuration"
 	dependencydomain "github.com/ar-imms/telemetry-agent/internal/runtime/dependencies/domain"
 	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/service"
+	agentinstallation "github.com/ar-imms/telemetry-agent/internal/runtime/service"
 	agentservice "github.com/ar-imms/telemetry-agent/internal/runtime/service"
 )
 
@@ -30,7 +30,7 @@ func runInstall(
 	flags.Usage = func() {
 		fmt.Fprintln(
 			stderr,
-			"usage: agentctl install --config-root <path> [--gateway-endpoint <host:port>] [--opamp-server-url <wss://host/path> --opamp-credential-source <core|fleet>] [--disable-opamp-supervisor] [--validation-endpoint <host:port>] [--timeout <duration>]",
+			"usage: agentctl install --config-root <path> [--gateway-endpoint <host:port>] [--otlp-ca-file <path>] [--opamp-server-url <wss://host/path> --opamp-credential-source <core|fleet>] [--disable-opamp-supervisor] [--validation-endpoint <host:port>] [--timeout <duration>]",
 		)
 		_, _ = fmt.Fprintln(stderr, "remote OpAMP endpoints require an explicit --opamp-credential-source; existing installs preserve their persisted owner when the endpoint is omitted")
 	}
@@ -44,6 +44,11 @@ func runInstall(
 		"gateway-endpoint",
 		defaultGatewayEndpoint,
 		"runtime OpenTelemetry Gateway endpoint",
+	)
+	otlpCAFile := flags.String(
+		"otlp-ca-file",
+		"",
+		"PEM CA file for OTLP Ingress TLS verification",
 	)
 	opampServerURL := flags.String("opamp-server-url", "", "Supervisor endpoint; required for new installs unless legacy runtime is explicitly selected")
 	opampCredentialSource := flags.String("opamp-credential-source", "", "credential issuer for a remote Supervisor endpoint: core or fleet")
@@ -203,6 +208,7 @@ func runInstall(
 		SourceBinaryPath:  sourceBinaryPath,
 		ConfigRoot:        *configRoot,
 		GatewayEndpoint:   *gatewayEndpoint,
+		OTLPCAFile:        strings.TrimSpace(*otlpCAFile),
 		OpAMPServerURL:    *opampServerURL,
 		CredentialSource:  opampdomain.CredentialSource(*opampCredentialSource),
 		DisableSupervisor: *disableSupervisor,
