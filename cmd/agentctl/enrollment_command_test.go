@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
 	"strings"
 	"testing"
 
@@ -174,5 +175,75 @@ func TestRunEnrollmentFleetAcceptsExplicitFleetCAFile(t *testing.T) {
 	code := runEnrollment(context.Background(), []string{"--fleet-origin", "https://fleet.example", "--fleet-ca-file", "fleet-ca.pem"}, &stdout, &stderr, deps)
 	if code != 0 || !called {
 		t.Fatalf("Fleet CA file enrollment code=%d called=%v stderr=%q", code, called, stderr.String())
+	}
+}
+
+func TestReadFleetInvitationStdin(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		valid bool
+	}{
+		{"secret", true}, {"secret\n", true}, {"secret\r\n", true},
+		{"", false}, {" secret", false}, {"secret\nother", false},
+		{strings.Repeat("x", 4097), false}, {"secret\x00", false},
+	} {
+		got, err := readFleetInvitationStdin(strings.NewReader(tc.input))
+		if (err == nil) != tc.valid || (tc.valid && got != "secret") {
+			t.Fatal("unexpected stdin validation result")
+		}
+	}
+}
+
+func TestFleetInvitationStdinRejectsInvalidModes(t *testing.T) {
+	for _, args := range [][]string{
+		{"--core-origin", "https://core.example", "--invitation-stdin"},
+		{"--fleet-origin", "https://fleet.example", "--resume", "--invitation-stdin"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if runEnrollment(context.Background(), args, &stdout, &stderr, dependencies{}) != 2 {
+			t.Fatal("expected invalid stdin mode to be rejected before enrollment")
+		}
+	}
+}
+
+func TestFleetInvitationStdinUsesNativeEnrollmentPath(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.WriteString("pipe-secret\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		original := os.Stdin
+		os.Stdin = reader
+		func() {
+			defer func() { os.Stdin = original; _ = reader.Close() }()
+			called := false
+			deps := dependencies{
+				readFleetInvitationToken: func(io.Writer) (string, error) { t.Fatal("interactive prompt used"); return "", nil },
+				runFleetEnrollment: func(_ context.Context, statePath, origin, invitation, caFile string, resume, reEnroll bool) (fleetdomain.Result, error) {
+					called = true
+					if invitation != "pipe-secret" || resume || reEnroll != again {
+						t.Fatal("incorrect native enrollment arguments")
+					}
+					return fleetdomain.Result{AgentID: "agent-id", NodeID: "node-id", CredentialID: "credential-id"}, nil
+				},
+			}
+			args := []string{"--fleet-origin", "https://fleet.example", "--invitation-stdin"}
+			if again {
+				args = append(args, "--re-enroll")
+			}
+			var stdout, stderr bytes.Buffer
+			if runEnrollment(context.Background(), args, &stdout, &stderr, deps) != 0 || !called {
+				t.Fatal("native stdin enrollment failed")
+			}
+			if strings.Contains(stdout.String()+stderr.String(), "pipe-secret") {
+				t.Fatal("secret leaked")
+			}
+		}()
 	}
 }

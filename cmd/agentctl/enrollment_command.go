@@ -29,6 +29,7 @@ func runEnrollment(ctx context.Context, args []string, stdout, stderr io.Writer,
 	statePath := flags.String("state-path", agentservice.DefaultStatePath(), "Agent operational state database path")
 	resume := flags.Bool("resume", false, "resume the durable pending enrollment attempt")
 	reEnroll := flags.Bool("re-enroll", false, "start a new enrollment after an authorized Core revocation")
+	invitationStdin := flags.Bool("invitation-stdin", false, "read a Fleet invitation from redirected stdin (one secret, EOF required)")
 	provisionSupervisor := flags.Bool("provision-supervisor", false, "explicitly set the installed Supervisor endpoint to Fleet after enrollment")
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: agentctl enroll --core-origin https://core.example [--state-path state.db]")
@@ -65,6 +66,11 @@ func runEnrollment(ctx context.Context, args []string, stdout, stderr io.Writer,
 		return 2
 	}
 
+	if *invitationStdin && (!fleetSelected || *resume) {
+		fmt.Fprintln(stderr, "usage error: --invitation-stdin requires new Fleet enrollment or re-enrollment")
+		return 2
+	}
+
 	if fleetSelected {
 		if deps.runFleetEnrollment == nil {
 			fmt.Fprintln(stderr, "enroll: Fleet enrollment service is not configured")
@@ -77,7 +83,15 @@ func runEnrollment(ctx context.Context, args []string, stdout, stderr io.Writer,
 				readToken = readFleetInvitationToken
 			}
 			var err error
-			invitation, err = readToken(stderr)
+			if *invitationStdin {
+				if term.IsTerminal(os.Stdin.Fd()) {
+					fmt.Fprintln(stderr, "enroll: --invitation-stdin requires redirected input")
+					return 1
+				}
+				invitation, err = readFleetInvitationStdin(os.Stdin)
+			} else {
+				invitation, err = readToken(stderr)
+			}
 			if err != nil {
 				fmt.Fprintf(stderr, "enroll: %v\n", err)
 				return 1
@@ -133,6 +147,22 @@ func runEnrollment(ctx context.Context, args []string, stdout, stderr io.Writer,
 	}
 	fmt.Fprintf(stdout, "Enrollment active: enrollment=%s installation=%s node=%s\n", result.EnrollmentID, result.InstallationID, result.Binding.NodeID)
 	return 0
+}
+
+// readFleetInvitationStdin reads one bounded secret without echoing its value.
+// The caller must close stdin; interactive input still uses the hidden prompt.
+func readFleetInvitationStdin(input io.Reader) (string, error) {
+	const maxToken = 4096
+	secret, err := io.ReadAll(io.LimitReader(input, maxToken+3))
+	defer clear(secret)
+	if err != nil || len(secret) > maxToken+2 {
+		return "", fmt.Errorf("read Fleet invitation from stdin")
+	}
+	token := strings.TrimSuffix(strings.TrimSuffix(string(secret), "\n"), "\r")
+	if len(token) == 0 || len(token) > maxToken || strings.TrimSpace(token) != token || strings.ContainsAny(token, "\r\n\x00") {
+		return "", fmt.Errorf("Fleet invitation stdin must contain one bounded secret")
+	}
+	return token, nil
 }
 
 func readBootstrapToken(output io.Writer) (string, error) {
