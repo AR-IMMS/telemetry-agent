@@ -15,6 +15,7 @@ exporters:
       authenticator: bearertokenauth/otlp
     tls:
       insecure: false
+      ca_file: '${env:AR_IMMS_OTLP_CA_FILE}'
 
 service:
   extensions: [health_check, bearertokenauth/otlp]
