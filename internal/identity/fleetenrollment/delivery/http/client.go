@@ -62,11 +62,11 @@ func NewClientWithCA(client *nethttp.Client, caFile string) (application.Client,
 		remaining = bytes.TrimSpace(rest)
 	}
 	if !hasCA {
-		return nil, fmt.Errorf("Fleet CA file contains no CA certificate")
+		return nil, fmt.Errorf("fleet CA file contains no CA certificate")
 	}
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(contents) {
-		return nil, fmt.Errorf("Fleet CA file contains no usable PEM certificates")
+		return nil, fmt.Errorf("fleet CA file contains no usable PEM certificates")
 	}
 	if client == nil {
 		client = &nethttp.Client{Timeout: 15 * time.Second}
@@ -77,7 +77,7 @@ func NewClientWithCA(client *nethttp.Client, caFile string) (application.Client,
 		transport, ok = nethttp.DefaultTransport.(*nethttp.Transport)
 	}
 	if !ok {
-		return nil, fmt.Errorf("Fleet TLS transport cannot be extended with a CA")
+		return nil, fmt.Errorf("fleet TLS transport cannot be extended with a CA")
 	}
 	transport = transport.Clone()
 	tlsConfig := transport.TLSClientConfig
