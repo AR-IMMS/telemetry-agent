@@ -52,6 +52,8 @@ go.opentelemetry.io/collector/client v1.71.0 h1:6Jt+Uyj044/62IN97/CtBTVSR37Bsc7W
 go.opentelemetry.io/collector/client v1.71.0/go.mod h1:maR9HE5eZOCdVSmDd3gwL4WMtn3ymwwFwCNbUolVLaQ=
 go.opentelemetry.io/collector/component v1.71.0 h1:d9FtlEdQlR6PBJqV2hggsSjANx+kjBetqK91Nsfiv3Q=
 go.opentelemetry.io/collector/component v1.71.0/go.mod h1:DHoMKlUrTzUiUCo4H/ZAu8BV+yFNiyToLIdNyEAXEWA=
+go.opentelemetry.io/collector/component/componentstatus v0.165.0 h1:rn0Y+fys2P8TjrwDpVcOMvZs09OiZqkjY6a3PUaIewQ=
+go.opentelemetry.io/collector/component/componentstatus v0.165.0/go.mod h1:xgk4ye31rI+/MXFHN6OQvhTEuX0pFbP1hOr3WMov8Pc=
 go.opentelemetry.io/collector/config/configoptional v1.71.0 h1:YTVIi0uAsHIrKcYfHfQkV4rLmOTGFmg2z42j4oUsGO8=
 go.opentelemetry.io/collector/config/configoptional v1.71.0/go.mod h1:5RC/63wfcT2973RQluCN/QIpXAjxOuTmLmsEtzXkRa4=
 go.opentelemetry.io/collector/config/configretry v1.71.0 h1:xzuolwIcwu/mbFgjapFC0CjQioY8aED+DTMXW9L0plE=
@@ -72,6 +74,8 @@ go.opentelemetry.io/collector/exporter/exporterhelper v0.165.0 h1:MDULG3NJ0geYpq
 go.opentelemetry.io/collector/exporter/exporterhelper v0.165.0/go.mod h1:cnDYqTNnaKRGC5wSpKncSjCgg8rVgySvyAvvCQwPVIo=
 go.opentelemetry.io/collector/extension v1.71.0 h1:+HbaA2PyBawGAhWLOrVJkdAEwSr+jehz6fBhJdxX9Bo=
 go.opentelemetry.io/collector/extension v1.71.0/go.mod h1:TMxVGp0rv9Aa9NZQt2ZVIxs4HYgly8HQ36eAbC/8IRo=
+go.opentelemetry.io/collector/extension/extensioncapabilities v0.165.0 h1:1mXJoJdMeEbE57TimExWmttyCDU9yFZ96NrvuqT6yk8=
+go.opentelemetry.io/collector/extension/extensioncapabilities v0.165.0/go.mod h1:zPQ6GHq+bvUUS9IUAlqINdzCoLwHCWdkwfVHEldQr+w=
 go.opentelemetry.io/collector/extension/xextension v0.165.0 h1:iyVDTZQfsTxwBJLsCKOLKHNUM0yAN9fN23fv3if3F3o=
 go.opentelemetry.io/collector/extension/xextension v0.165.0/go.mod h1:QNltGCc3ifeHZV7wt+u0he96gjRM8RP6Q91znWsbFXw=
 go.opentelemetry.io/collector/featuregate v1.71.0 h1:6s5QhoU11lK5QxaikFhPzsANjRwz1Yh/28ULqAIWX4w=

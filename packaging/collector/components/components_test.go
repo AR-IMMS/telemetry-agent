@@ -3,12 +3,15 @@ package components_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ar-imms/telemetry-agent/collector/components/arimmsdiagnostics"
 	"github.com/ar-imms/telemetry-agent/collector/components/arimmspreviewexporter"
 	"github.com/ar-imms/telemetry-agent/collector/components/arimmspreviewreceiver"
 	"github.com/ar-imms/telemetry-agent/collector/components/arimmssnapshotextension"
@@ -17,9 +20,11 @@ import (
 	"github.com/open-telemetry/opamp-go/protobufs"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/extension/opampcustommessages"
 	"go.opentelemetry.io/collector/component"
+	"go.opentelemetry.io/collector/component/componentstatus"
 	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/extension"
+	"go.opentelemetry.io/collector/extension/extensioncapabilities"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/processor"
 	"go.opentelemetry.io/collector/receiver"
@@ -40,7 +45,7 @@ func newFakeOpAMPRegistry() *fakeOpAMPRegistry {
 }
 
 func (f *fakeOpAMPRegistry) Register(cap string, _ ...opampcustommessages.CustomCapabilityRegisterOption) (opampcustommessages.CustomCapabilityHandler, error) {
-	if cap != arimmssnapshotextension.Capability {
+	if cap != arimmssnapshotextension.Capability && cap != arimmsdiagnostics.Capability {
 		panic("unexpected capability " + cap)
 	}
 	return f, nil
@@ -214,5 +219,89 @@ func TestPreviewFileReceiverAndExporterRoundTrip(t *testing.T) {
 	var outItems []json.RawMessage
 	if err := json.Unmarshal(outBytes, &outItems); err != nil || len(outItems) != 1 {
 		t.Fatalf("expected 1 output item, got len=%d err=%v", len(outItems), err)
+	}
+}
+
+func TestDiagnosticsExtensionHealthRingBufferAndRedaction(t *testing.T) {
+	logFile := filepath.Join(t.TempDir(), "agent.log")
+	seedLog := "2026-12-09T00:00:01Z\terror\texporter/otlp_http\tExporting failed authorization=Bearer tail-secret-token api_key=sk_tail_999\n"
+	if err := os.WriteFile(logFile, []byte(seedLog), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	diagFactory := arimmsdiagnostics.NewFactory()
+	diagCfg := diagFactory.CreateDefaultConfig().(*arimmsdiagnostics.Config)
+	diagCfg.LogFile = logFile
+	extComp, err := diagFactory.Create(context.Background(), extension.Settings{ID: component.NewID(arimmsdiagnostics.ComponentType)}, diagCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	watcher, ok := extComp.(extensioncapabilities.ComponentStatusWatcher)
+	if !ok {
+		t.Fatal("arimms_diagnostics does not implement extensioncapabilities.ComponentStatusWatcher")
+	}
+
+	reg := newFakeOpAMPRegistry()
+	host := fakeHost{exts: map[component.ID]component.Component{
+		component.MustNewID("opamp"):              reg,
+		component.MustNewID("arimms_diagnostics"): extComp,
+	}}
+	if err := extComp.Start(context.Background(), host); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = extComp.Shutdown(context.Background()) }()
+
+	// Emit >200 error events containing secrets so ring buffer bounds (<=200) and redaction are both exercised.
+	expID := componentstatus.NewInstanceID(component.MustNewID("otlp_http"), component.KindExporter)
+	for i := 0; i < 225; i++ {
+		watcher.Changed(expID, componentstatus.NewRecoverableErrorEvent(
+			fmt.Errorf("dial tcp 127.0.0.1:19999 failed line=%d Bearer secret-tok-%d password=dbpass_%d", i, i, i),
+		))
+	}
+
+	reqBytes, _ := json.Marshal(map[string]any{
+		"correlation_id": "diag-corr-1",
+		"max_log_lines":  200,
+		"max_bytes":      131072,
+	})
+	reg.in <- &protobufs.CustomMessage{Capability: arimmsdiagnostics.Capability, Type: arimmsdiagnostics.RequestType, Data: reqBytes}
+
+	select {
+	case respRaw := <-reg.out:
+		var parsed struct {
+			CorrelationID     string `json:"correlation_id"`
+			OverallHealthy    bool   `json:"overall_healthy"`
+			StartTimeUnixNano uint64 `json:"start_time_unix_nano"`
+			Truncated         bool   `json:"truncated"`
+			Redacted          bool   `json:"redacted"`
+			ComponentsHealth  []struct {
+				ComponentID string `json:"component_id"`
+				Kind        string `json:"kind"`
+				Status      string `json:"status"`
+				Healthy     bool   `json:"healthy"`
+				LastError   string `json:"last_error"`
+			} `json:"components_health"`
+			ErrorLogs []string `json:"error_logs"`
+		}
+		if err := json.Unmarshal(respRaw, &parsed); err != nil {
+			t.Fatal(err)
+		}
+		if parsed.CorrelationID != "diag-corr-1" || parsed.OverallHealthy || !parsed.Redacted || !parsed.Truncated {
+			t.Fatalf("unexpected diagnostics summary: %+v", parsed)
+		}
+		if parsed.StartTimeUnixNano == 0 || len(parsed.ErrorLogs) > 200 || len(parsed.ErrorLogs) == 0 {
+			t.Fatalf("unexpected bounds: start=%d logs=%d", parsed.StartTimeUnixNano, len(parsed.ErrorLogs))
+		}
+		if len(parsed.ComponentsHealth) == 0 || parsed.ComponentsHealth[0].Status != "UNHEALTHY" || parsed.ComponentsHealth[0].Healthy {
+			t.Fatalf("expected UNHEALTHY otlp_http component, got %+v", parsed.ComponentsHealth)
+		}
+		joined := string(respRaw)
+		for _, leaked := range []string{"secret-tok-", "dbpass_", "tail-secret-token", "sk_tail_999"} {
+			if strings.Contains(joined, leaked) {
+				t.Fatalf("secret leaked in diagnostics response (%q): %s", leaked, joined)
+			}
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for diagnostics response")
 	}
 }

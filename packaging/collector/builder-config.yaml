@@ -48,6 +48,10 @@ extensions:
     import: github.com/ar-imms/telemetry-agent/collector/components/arimmssnapshotextension
     name: arimmssnapshotextension
     path: ./components
+  - gomod: github.com/ar-imms/telemetry-agent/collector/components v0.1.0
+    import: github.com/ar-imms/telemetry-agent/collector/components/arimmsdiagnostics
+    name: arimmsdiagnostics
+    path: ./components
 
 providers:
   - gomod: go.opentelemetry.io/collector/confmap/provider/fileprovider v1.71.0
