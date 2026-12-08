@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1
+FROM golang:1.26.11-bookworm AS builder
+WORKDIR /src
+ENV CGO_ENABLED=0
+RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \
+    --mount=type=cache,target=/root/.cache/go-build,sharing=locked \
+    GOMAXPROCS=2 GOFLAGS=-p=2 go install go.opentelemetry.io/collector/cmd/builder@v0.165.0
+COPY builder-config.yaml smoke.yaml ./
+COPY components/ ./components/
+RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \
+    --mount=type=cache,target=/root/.cache/go-build,sharing=locked \
+    cd components && go mod tidy && cd /src \
+    && GOMAXPROCS=2 GOFLAGS=-p=2 builder --config=builder-config.yaml
+RUN ./_build/ar-imms-otelcol --version | grep -F 'version 0.1.0' \
+    && ./_build/ar-imms-otelcol components \
+    && ./_build/ar-imms-otelcol validate --config=smoke.yaml
+RUN mkdir -p /out \
+    && tar -C _build -czf /out/ar-imms-otelcol_0.1.0_linux_amd64.tar.gz ar-imms-otelcol \
+    && cd /out \
+    && sha256sum ar-imms-otelcol_0.1.0_linux_amd64.tar.gz > ar-imms-otelcol_0.1.0_linux_amd64.tar.gz.sha256
+
+FROM scratch AS artifact
+COPY --from=builder /out/ /
+
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /src/_build/ar-imms-otelcol /usr/local/bin/ar-imms-otelcol
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/ar-imms-otelcol"]
