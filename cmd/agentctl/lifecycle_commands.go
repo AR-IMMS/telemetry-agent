@@ -152,7 +152,7 @@ func runUninstall(
 	flags.Usage = func() {
 		fmt.Fprintln(
 			stderr,
-			"usage: agentctl uninstall [--state-path <path>] [--timeout <duration>]",
+			"usage: agentctl uninstall [--state-path <path>] [--timeout <duration>] [--purge]",
 		)
 	}
 
@@ -165,6 +165,11 @@ func runUninstall(
 		"timeout",
 		defaultUninstallTimeout,
 		"maximum time to wait for safe dependency teardown",
+	)
+	purge := flags.Bool(
+		"purge",
+		false,
+		"remove persisted state database, mTLS certificates, and credentials",
 	)
 
 	if err := parseCompatibilityFlags(flags, args); err != nil {
@@ -201,10 +206,27 @@ func runUninstall(
 		return 1
 	}
 
+	var supervisorStateDir string
+	if *purge {
+		if st, loadErr := newAgentStateStore(*statePath).Load(); loadErr == nil {
+			supervisorStateDir = strings.TrimSpace(st.Supervisor.StateDirectory)
+		}
+	}
+
 	if err := uninstallAgent(ctx, *statePath, *timeout); err != nil {
 		fmt.Fprintf(stderr, "uninstall Agent: %v\n", err)
 
 		return 1
+	}
+
+	if *purge {
+		if err := purgeAgentStateAndCredentials(*statePath, supervisorStateDir); err != nil {
+			fmt.Fprintf(stderr, "purge Agent state and credentials: %v\n", err)
+
+			return 1
+		}
+		fmt.Fprintln(stdout, "Agent uninstall and purge complete")
+		return 0
 	}
 
 	fmt.Fprintln(stdout, "Agent uninstall complete")

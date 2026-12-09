@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ar-imms/telemetry-agent/internal/agentstate"
+	"github.com/ar-imms/telemetry-agent/internal/cli/tui"
 	credentialstore "github.com/ar-imms/telemetry-agent/internal/identity/credentials"
 	"github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/application"
 	fleethttp "github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/delivery/http"
@@ -60,21 +61,36 @@ func runEnrollment(
 	if *resume && *reEnroll {
 		return usageError(stderr, flags, "--resume cannot be combined with --re-enroll")
 	}
+	var wizardToken string
 	if !*resume && strings.TrimSpace(*fleetOrigin) == "" {
-		return usageError(stderr, flags, "--fleet-origin is required unless --resume is set")
+		if tui.IsInteractiveTTY(stdout) {
+			wizardResult, wizardErr := tui.RunEnrollWizard(os.Stdin, stdout)
+			if wizardErr != nil {
+				fmt.Fprintf(stderr, "Fleet enrollment wizard cancelled: %v\n", wizardErr)
+				return 1
+			}
+			*fleetOrigin = wizardResult.FleetOrigin
+			wizardToken = wizardResult.InvitationToken
+		} else {
+			return usageError(stderr, flags, "--fleet-origin is required unless --resume is set")
+		}
 	}
 
 	var invitationToken string
 	if !*resume {
-		readToken := deps.readFleetInvitationToken
-		if readToken == nil {
-			readToken = readFleetInvitationToken
-		}
-		var err error
-		invitationToken, err = readToken(stdout)
-		if err != nil {
-			fmt.Fprintf(stderr, "read Fleet invitation token: %v\n", err)
-			return 1
+		if wizardToken != "" {
+			invitationToken = wizardToken
+		} else {
+			readToken := deps.readFleetInvitationToken
+			if readToken == nil {
+				readToken = readFleetInvitationToken
+			}
+			var err error
+			invitationToken, err = readToken(stdout)
+			if err != nil {
+				fmt.Fprintf(stderr, "read Fleet invitation token: %v\n", err)
+				return 1
+			}
 		}
 		if strings.TrimSpace(invitationToken) == "" {
 			fmt.Fprintln(stderr, "Fleet invitation token must not be empty")

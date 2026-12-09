@@ -210,15 +210,18 @@ func newRuntimeOperationsRunner(statePath string, reporter agenthealth.Observati
 	}
 	var verifier operations.EnvelopeVerifier
 	requireSignature := false
-	if sigSecretRef := strings.TrimSpace(os.Getenv(operationsSignatureSecretRefEnv)); sigSecretRef != "" {
-		secret, sigErr := credentials.Get(sigSecretRef)
-		if sigErr != nil || strings.TrimSpace(secret) == "" {
-			log.Printf("Remote Operations disabled code=operations_signature_secret_unavailable")
-			return nil
-		}
-		verifier = operations.HMACSHA256Verifier{Secret: []byte(secret)}
-		requireSignature = true
+	sigSecretRef := strings.TrimSpace(os.Getenv(operationsSignatureSecretRefEnv))
+	if sigSecretRef == "" {
+		log.Printf("Remote Operations NATS channel disabled: %s is not configured; Fleet OpAMP channel remains active", operationsSignatureSecretRefEnv)
+		return nil
 	}
+	secret, sigErr := credentials.Get(sigSecretRef)
+	if sigErr != nil || strings.TrimSpace(secret) == "" {
+		log.Printf("Remote Operations NATS channel disabled code=operations_signature_secret_unavailable; Fleet OpAMP channel remains active")
+		return nil
+	}
+	verifier = operations.HMACSHA256Verifier{Secret: []byte(secret)}
+	requireSignature = true
 	journal := operationssqlite.New(store)
 	executor := &operations.Executor{
 		Registry:         registry,

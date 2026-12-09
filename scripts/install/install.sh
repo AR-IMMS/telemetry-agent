@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# AR-IMMS Telemetry Agent v0.2 — 1-Line Linux Installer
+# Usage:
+#   curl -fsSL https://releases.ar-imms.example/install.sh | sudo bash -s -- \
+#     --token <invitation-token> --fleet-url <https://fleet.example> \
+#     [--fleet-ca-file /path/ca.pem] [--env prod] [--host-tag rack=r1]
+
+VERSION="${AR_IMMS_AGENT_VERSION:-v0.2.0}"
+BASE_URL="${AR_IMMS_RELEASE_BASE_URL:-https://github.com/ar-imms/telemetry-agent/releases/download}"
+INSTALL_BIN="/usr/local/bin/agentctl"
+
+TOKEN=""
+FLEET_URL=""
+FLEET_CA_FILE=""
+ENV_NAME="${AR_IMMS_ENV:-}"
+HOST_TAGS=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --token)         TOKEN="${2:-}"; shift 2 ;;
+    --fleet-url)     FLEET_URL="${2:-}"; shift 2 ;;
+    --fleet-ca-file) FLEET_CA_FILE="${2:-}"; shift 2 ;;
+    --env)           ENV_NAME="${2:-}"; shift 2 ;;
+    --host-tag)      HOST_TAGS+=("${2:-}"); shift 2 ;;
+    --version)       VERSION="${2:-}"; shift 2 ;;
+    --base-url)      BASE_URL="${2:-}"; shift 2 ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ $EUID -ne 0 ]]; then
+  echo "Please run as root (e.g., curl ... | sudo bash -s -- ...)" >&2
+  exit 1
+fi
+if [[ -z "$TOKEN" || -z "$FLEET_URL" ]]; then
+  echo "Both --token and --fleet-url are required." >&2
+  exit 2
+fi
+
+OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+if [[ "$OS" != "linux" ]]; then
+  echo "install.sh supports Linux only (detected: $OS)" >&2
+  exit 1
+fi
+
+ARCH_RAW="$(uname -m)"
+case "$ARCH_RAW" in
+  x86_64|amd64) ARCH="amd64" ;;
+  aarch64|arm64) ARCH="arm64" ;;
+  *)
+    echo "Unsupported architecture: $ARCH_RAW" >&2
+    exit 1
+    ;;
+esac
+
+ARCHIVE="telemetry-agent_${VERSION#v}_${OS}_${ARCH}.tar.gz"
+DOWNLOAD_URL="${BASE_URL}/${VERSION}/${ARCHIVE}"
+CHECKSUM_URL="${BASE_URL}/${VERSION}/SHA256SUMS"
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+echo "Downloading ${ARCHIVE}..."
+curl -fsSL "$DOWNLOAD_URL" -o "${TMP_DIR}/${ARCHIVE}"
+curl -fsSL "$CHECKSUM_URL" -o "${TMP_DIR}/SHA256SUMS"
+
+echo "Verifying SHA-256 checksum..."
+(
+  cd "$TMP_DIR"
+  grep " ${ARCHIVE}\$" SHA256SUMS | sha256sum -c -
+)
+
+tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "$TMP_DIR"
+install -m 0755 "${TMP_DIR}/agentctl" "$INSTALL_BIN"
+
+echo "Enrolling with Fleet Management Server (${FLEET_URL})..."
+ENROLL_ARGS=(enroll --fleet-origin "$FLEET_URL" --provision-supervisor)
+if [[ -n "$FLEET_CA_FILE" ]]; then
+  ENROLL_ARGS+=(--fleet-ca-file "$FLEET_CA_FILE")
+fi
+AR_IMMS_FLEET_INVITATION_TOKEN="$TOKEN" "$INSTALL_BIN" "${ENROLL_ARGS[@]}"
+
+echo "Installing and starting systemd service..."
+INSTALL_ARGS=(install --opamp-server-url "$FLEET_URL" --opamp-credential-source fleet)
+if [[ -n "$ENV_NAME" ]]; then
+  INSTALL_ARGS+=(--env "$ENV_NAME")
+fi
+for tag in "${HOST_TAGS[@]}"; do
+  INSTALL_ARGS+=(--host-tag "$tag")
+done
+"$INSTALL_BIN" "${INSTALL_ARGS[@]}"
+
+echo "AR-IMMS Telemetry Agent installed and started successfully."
