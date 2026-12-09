@@ -28,7 +28,7 @@ func TestCatalogCapabilityAssessorUsesPinnedRuntimeCatalog(t *testing.T) {
 		t.Fatalf("assess Redis capability: %v", err)
 	}
 	if assessment.Status != matchingdomain.CapabilitySupported || assessment.Platform != platform.OS+"/"+platform.Architecture ||
-		assessment.ArtifactVersion != "0.160.0" || assessment.ManifestVersion == "" {
+		assessment.ArtifactVersion != catalog.ArtifactVersion() || assessment.ManifestVersion == "" {
 		t.Fatalf("Redis assessment lacks exact pinned Runtime evidence: %+v", assessment)
 	}
 

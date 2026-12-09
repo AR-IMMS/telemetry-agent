@@ -51,8 +51,8 @@ func TestManagedSupervisorRuntimeDeliversOTLP(t *testing.T) {
 	}
 	collectorVersion := exec.Command(collectorPath, "--version")
 	collectorVersionOutput, err := collectorVersion.CombinedOutput()
-	if err != nil || !strings.Contains(string(collectorVersionOutput), "version 0.160.0") {
-		t.Fatalf("Collector binary is not the pinned v0.160.0 build: err=%v output=%s", err, collectorVersionOutput)
+	if err != nil || !strings.Contains(string(collectorVersionOutput), "version "+expectedCollectorVersion()) {
+		t.Fatalf("Collector binary is not the pinned platform build: err=%v output=%s", err, collectorVersionOutput)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)

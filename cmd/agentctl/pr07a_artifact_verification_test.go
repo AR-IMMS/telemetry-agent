@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	pr07aSupervisorWindowsSHA256 = "df2dfae96d6b711db31675d2deb8493d3dbada8561b25fe575fd90bd7cac8449"
-	pr07aSupervisorLinuxSHA256   = "7967e3210e0252f25f41a96b15758dd2e03feb0aecbe85a945f1e2e6e71865c9"
+	pr07aSupervisorWindowsSHA256 = "833785f5a4d4eed0d3156ea929935e8a220d76184ee18ba36960864ad097839a"
+	pr07aSupervisorLinuxSHA256   = "e80ed475476fcf261d7cb7c8204d63530a40bd7ae3551cbbd4095d482ace2f8c"
 )
 
 func TestPR07ASupervisorArtifactVerificationRejectsWrongDigest(t *testing.T) {
@@ -34,7 +34,7 @@ func TestPR07AOfficialSupervisorArtifactsMatchPublishedDigests(t *testing.T) {
 		t.Run(artifact.name, func(t *testing.T) {
 			path := os.Getenv(artifact.env)
 			if path == "" {
-				t.Skipf("set %s to the downloaded official v0.160.0 artifact", artifact.env)
+				t.Skipf("set %s to the downloaded official v0.165.0 artifact", artifact.env)
 			}
 			if err := verifyPR07AArtifact(path, artifact.digest); err != nil {
 				t.Fatalf("verify official Supervisor %s artifact: %v", artifact.name, err)

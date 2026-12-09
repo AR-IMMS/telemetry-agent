@@ -34,23 +34,7 @@ func SelectArtifact(platform identity.PlatformInfo) (Artifact, error) {
 
 	switch osName {
 	case "linux":
-		archiveName := fmt.Sprintf(
-			"otelcol-contrib_%s_linux_amd64.tar.gz",
-			collectorVersion,
-		)
-
-		return Artifact{
-			Version:          collectorVersion,
-			OS:               "linux",
-			Architecture:     "amd64",
-			URL:              baseURL + archiveName,
-			ArchiveName:      archiveName,
-			ArchiveFormat:    "tar.gz",
-			ArchiveSHA256:    "7bb60c584c241c86261c2b8697cd3725dd8c56691f5ad5d98454eaa005b47b0c",
-			ArchiveSizeBytes: 110294081,
-			BinaryPath:       "otelcol-contrib",
-			BinaryName:       "otelcol-contrib",
-		}, nil
+		return selectLinuxCollector()
 
 	case "windows":
 		archiveName := fmt.Sprintf(

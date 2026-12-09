@@ -17,7 +17,7 @@ import (
 	"github.com/ar-imms/telemetry-agent/internal/identity/host"
 )
 
-const supervisorVersion = "0.160.0"
+const supervisorVersion = "0.165.0"
 
 // SupervisorArtifact describes one pinned official OpAMP Supervisor binary.
 type SupervisorArtifact struct {
@@ -58,11 +58,11 @@ func SelectSupervisorArtifact(platform identity.PlatformInfo) (SupervisorArtifac
 	baseURL := "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/cmd%2Fopampsupervisor%2Fv" + supervisorVersion + "/"
 	switch strings.ToLower(strings.TrimSpace(platform.OS)) {
 	case "windows":
-		name := "opampsupervisor_0.160.0_windows_amd64.exe"
-		return SupervisorArtifact{Version: supervisorVersion, OS: "windows", Architecture: "amd64", URL: baseURL + name, BinaryName: name, SHA256: "df2dfae96d6b711db31675d2deb8493d3dbada8561b25fe575fd90bd7cac8449"}, nil
+		name := "opampsupervisor_0.165.0_windows_amd64.exe"
+		return SupervisorArtifact{Version: supervisorVersion, OS: "windows", Architecture: "amd64", URL: baseURL + name, BinaryName: name, SHA256: "833785f5a4d4eed0d3156ea929935e8a220d76184ee18ba36960864ad097839a"}, nil
 	case "linux":
-		name := "opampsupervisor_0.160.0_linux_amd64"
-		return SupervisorArtifact{Version: supervisorVersion, OS: "linux", Architecture: "amd64", URL: baseURL + name, BinaryName: name, SHA256: "7967e3210e0252f25f41a96b15758dd2e03feb0aecbe85a945f1e2e6e71865c9"}, nil
+		name := "opampsupervisor_0.165.0_linux_amd64"
+		return SupervisorArtifact{Version: supervisorVersion, OS: "linux", Architecture: "amd64", URL: baseURL + name, BinaryName: name, SHA256: "e80ed475476fcf261d7cb7c8204d63530a40bd7ae3551cbbd4095d482ace2f8c"}, nil
 	default:
 		return SupervisorArtifact{}, fmt.Errorf("unsupported Supervisor operating system %q", platform.OS)
 	}

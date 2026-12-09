@@ -68,8 +68,8 @@ func TestManagedSupervisorEnrollmentAndRemoteGatewayE2E(t *testing.T) {
 		t.Fatalf("Supervisor hash %s does not match pinned %s", got, artifact.SHA256)
 	}
 	version, err := exec.Command(collectorPath, "--version").CombinedOutput()
-	if err != nil || !strings.Contains(string(version), "version 0.160.0") {
-		t.Fatalf("Collector binary is not pinned v0.160.0: err=%v output=%s", err, version)
+	if err != nil || !strings.Contains(string(version), "version "+expectedCollectorVersion()) {
+		t.Fatalf("Collector binary is not pinned platform: err=%v output=%s", err, version)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)

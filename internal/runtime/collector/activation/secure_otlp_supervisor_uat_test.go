@@ -80,8 +80,8 @@ func TestSecureOTLPSupervisorUAT(t *testing.T) {
 		t.Fatalf("official Supervisor hash does not match the repository pin")
 	}
 	collectorVersion, err := exec.Command(collectorPath, "--version").CombinedOutput()
-	if err != nil || !strings.Contains(string(collectorVersion), "version 0.160.0") {
-		t.Fatalf("Collector binary is not the pinned v0.160.0 build")
+	if err != nil || !strings.Contains(string(collectorVersion), "version "+expectedCollectorVersion()) {
+		t.Fatalf("Collector binary is not the pinned platform build")
 	}
 
 	stateRoot := envOr("AR_IMMS_SECURE_OTLP_AGENT_STATE_DIR", root)

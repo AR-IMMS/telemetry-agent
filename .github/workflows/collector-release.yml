@@ -1,0 +1,18 @@
+name: Build custom Collector candidate
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and smoke-test exact archive
+        run: docker build --platform linux/amd64 --target artifact --output type=local,dest=collector-dist packaging/collector
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ar-imms-otelcol-linux-amd64
+          path: collector-dist/*
+          if-no-files-found: error

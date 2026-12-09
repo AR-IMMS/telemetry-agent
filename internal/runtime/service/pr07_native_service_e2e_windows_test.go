@@ -111,7 +111,7 @@ func nativeServiceE2EProcessCounts(_ Layout) (int, int, error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	supervisor, err := tasklistProcessCount("opampsupervisor_0.160.0_windows_amd64.exe")
+	supervisor, err := tasklistProcessCount("opampsupervisor_0.165.0_windows_amd64.exe")
 	if err != nil {
 		return 0, 0, err
 	}

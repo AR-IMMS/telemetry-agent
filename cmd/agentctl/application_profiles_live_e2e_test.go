@@ -261,7 +261,7 @@ func TestLiveDockerApplicationProfilesDeliverOTLP(t *testing.T) {
 		evidenceDir := strings.TrimSpace(os.Getenv("AR_IMMS_PR07A_EVIDENCE_DIR"))
 		if evidenceDir != "" {
 			writePR07AEvidence(t, filepath.Join(evidenceDir, "application-profiles"), map[string]string{
-				"profile-parity-summary.txt": fmt.Sprintf("platform=%s\nowner=Agent-managed Supervisor v0.160.0\ncollector=otelcol-contrib-v0.160.0\nprofiles=redis,postgresql,prometheus,mock-cooling\nstartup_fallback=PASS\ncontainer_churn=PASS\npost_churn_profile_otlp_delivery=PASS\nnode_id=%s\n", runtime.GOOS, nodeID),
+				"profile-parity-summary.txt": fmt.Sprintf("platform=%s\nowner=Agent-managed Supervisor v0.165.0\ncollector=platform-pinned\nprofiles=redis,postgresql,prometheus,mock-cooling\nstartup_fallback=PASS\ncontainer_churn=PASS\npost_churn_profile_otlp_delivery=PASS\nnode_id=%s\n", runtime.GOOS, nodeID),
 				"otlp-sink.log":              tailPR07ATestOutput(sinkOutput.String(), 120),
 			})
 		}

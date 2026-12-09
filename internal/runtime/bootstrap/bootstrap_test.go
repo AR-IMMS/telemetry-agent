@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	config "github.com/ar-imms/telemetry-agent/internal/runtime/collector/configuration"
 	"github.com/ar-imms/telemetry-agent/internal/identity/host"
+	config "github.com/ar-imms/telemetry-agent/internal/runtime/collector/configuration"
 )
 
 type recordingDownloader struct {
@@ -69,11 +69,11 @@ func TestSelectArtifactPinsOfficialRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if artifact.Version != "0.160.0" ||
-		!strings.HasSuffix(artifact.URL, "otelcol-contrib_0.160.0_linux_amd64.tar.gz") ||
+	if artifact.Version != linuxCollectorVersion ||
+		!strings.HasSuffix(artifact.URL, linuxCollectorArchive) ||
 		len(artifact.ArchiveSHA256) != 64 ||
 		artifact.ArchiveFormat != "tar.gz" ||
-		artifact.BinaryPath != "otelcol-contrib" {
+		artifact.BinaryPath != "ar-imms-otelcol" {
 		t.Fatalf("unexpected artifact: %+v", artifact)
 	}
 }

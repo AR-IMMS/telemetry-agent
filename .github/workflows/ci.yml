@@ -45,23 +45,28 @@ jobs:
       - name: Probe pinned Collector capability manifest
         shell: pwsh
         run: |
-          $version = '0.160.0'
           if ($IsWindows) {
+            $version = '0.160.0'
             $archive = "otelcol-contrib_${version}_windows_amd64.tar.gz"
             $expected = 'd8de67cf9dc3ffe928610d52b192cb029365bb42dc79a23e0586c040c83293cf'
             $binary = 'otelcol-contrib.exe'
             $tar = 'tar.exe'
+            $url = "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v$version/$archive"
           } else {
-            $archive = "otelcol-contrib_${version}_linux_amd64.tar.gz"
-            $expected = '7bb60c584c241c86261c2b8697cd3725dd8c56691f5ad5d98454eaa005b47b0c'
-            $binary = 'otelcol-contrib'
+            $pin = Get-Content -Raw internal/runtime/bootstrap/linux_collector_release.json | ConvertFrom-Json
+            $version = $pin.version
+            $archive = "ar-imms-otelcol_${version}_linux_amd64.tar.gz"
+            $expected = $pin.archive_sha256
+            $binary = 'ar-imms-otelcol'
             $tar = 'tar'
+            $url = $pin.url
+            if ($version -ne '0.1.0' -or $expected -notmatch '^[0-9a-f]{64}$' -or $url -notmatch '^https://' -or $pin.archive_size_bytes -le 0) { throw 'Linux custom Collector release is not pinned' }
           }
           $collectorDir = Join-Path $env:RUNNER_TEMP 'otelcol'
           $archivePath = Join-Path $env:RUNNER_TEMP $archive
           New-Item -ItemType Directory -Force -Path $collectorDir | Out-Null
-          $url = "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v$version/$archive"
           Invoke-WebRequest -Uri $url -OutFile $archivePath
+          if (-not $IsWindows -and (Get-Item $archivePath).Length -ne $pin.archive_size_bytes) { throw 'Pinned Collector size mismatch' }
           $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $archivePath).Hash.ToLowerInvariant()
           if ($actual -ne $expected) { throw "Pinned Collector archive checksum mismatch: $actual" }
           Push-Location $env:RUNNER_TEMP
@@ -73,7 +78,7 @@ jobs:
           }
           $binaryPath = Join-Path $collectorDir $binary
           $versionOutput = & $binaryPath --version 2>&1
-          if ($LASTEXITCODE -ne 0 -or ($versionOutput -join ' ') -notmatch 'version 0\.160\.0') {
+          if ($LASTEXITCODE -ne 0 -or ($versionOutput -join ' ') -notmatch ('version ' + [regex]::Escape($version))) {
             throw "Unexpected Collector binary identity: $($versionOutput -join ' ')"
           }
           $inventoryPath = Join-Path $collectorDir 'components.yaml'
@@ -87,16 +92,16 @@ jobs:
         shell: pwsh
         run: |
           if ($IsWindows) {
-            $name = 'opampsupervisor_0.160.0_windows_amd64.exe'
-            $expected = 'df2dfae96d6b711db31675d2deb8493d3dbada8561b25fe575fd90bd7cac8449'
+            $name = 'opampsupervisor_0.165.0_windows_amd64.exe'
+            $expected = '833785f5a4d4eed0d3156ea929935e8a220d76184ee18ba36960864ad097839a'
           } else {
-            $name = 'opampsupervisor_0.160.0_linux_amd64'
-            $expected = '7967e3210e0252f25f41a96b15758dd2e03feb0aecbe85a945f1e2e6e71865c9'
+            $name = 'opampsupervisor_0.165.0_linux_amd64'
+            $expected = 'e80ed475476fcf261d7cb7c8204d63530a40bd7ae3551cbbd4095d482ace2f8c'
           }
           $directory = Join-Path $env:RUNNER_TEMP 'opampsupervisor'
           New-Item -ItemType Directory -Force -Path $directory | Out-Null
           $binaryPath = Join-Path $directory $name
-          $url = "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/cmd%2Fopampsupervisor%2Fv0.160.0/$name"
+          $url = "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/cmd%2Fopampsupervisor%2Fv0.165.0/$name"
           Invoke-WebRequest -Uri $url -OutFile $binaryPath
           $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $binaryPath).Hash.ToLowerInvariant()
           if ($actual -ne $expected) { throw "Pinned Supervisor checksum mismatch: $actual" }

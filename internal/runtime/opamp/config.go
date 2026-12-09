@@ -40,8 +40,8 @@ type serverTLSConfig struct {
 }
 
 type capabilityConfig struct {
-	AcceptsRemoteConfig bool `yaml:"accepts_remote_config"`
-	ReportsRemoteConfig bool `yaml:"reports_remote_config"`
+	AcceptsRemoteConfig        bool `yaml:"accepts_remote_config"`
+	ReportsAvailableComponents bool `yaml:"reports_available_components"`
 }
 
 type agentConfig struct {
@@ -80,8 +80,8 @@ func Render(config Config) ([]byte, error) {
 	result := supervisorConfig{
 		Server: serverConfig{Endpoint: config.ServerEndpoint},
 		Capabilities: capabilityConfig{
-			AcceptsRemoteConfig: true,
-			ReportsRemoteConfig: true,
+			AcceptsRemoteConfig:        true,
+			ReportsAvailableComponents: true,
 		},
 		Agent: agentConfig{
 			Executable:                  config.CollectorPath,

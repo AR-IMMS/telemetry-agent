@@ -84,7 +84,7 @@ func installArchive(
 
 	stagingDir, err := os.MkdirTemp(
 		versionsDir,
-		".otelcol-contrib-"+artifact.Version+"-",
+		"."+strings.TrimSuffix(artifact.BinaryName, ".exe")+"-"+artifact.Version+"-",
 	)
 	if err != nil {
 		return "", fmt.Errorf("create Collector installation staging directory: %w", err)
@@ -308,7 +308,8 @@ func sha256File(filePath string) (string, error) {
 func versionDirectory(installDir string, artifact Artifact) string {
 	// Include the pinned platform tuple to prevent incompatible versions sharing a path.
 	name := fmt.Sprintf(
-		"otelcol-contrib-%s-%s-%s",
+		"%s-%s-%s-%s",
+		strings.TrimSuffix(artifact.BinaryName, ".exe"),
 		artifact.Version,
 		artifact.OS,
 		artifact.Architecture,

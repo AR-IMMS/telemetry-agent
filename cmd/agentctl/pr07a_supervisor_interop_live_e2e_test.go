@@ -89,7 +89,7 @@ func TestPR07ASupervisorRemoteConfigAndFallbackDelivery(t *testing.T) {
   endpoint: ws://%s/v1/opamp
 capabilities:
   accepts_remote_config: true
-  reports_remote_config: true
+  reports_available_components: true
 agent:
   executable: %q
   config_files:
@@ -195,7 +195,7 @@ telemetry:
 	t.Logf("sink_b_evidence=%s", tailPR07ATestOutput(sinkBOutput.String(), 20))
 	if evidenceDir != "" {
 		writePR07AEvidence(t, evidenceDir, map[string]string{
-			"test-summary.txt": fmt.Sprintf("platform=%s\nsupervisor=v0.160.0\ncollector=otelcol-contrib-v0.160.0\nremote_config_sha256=%x\nautomatic_rollback_applied_status_observed=%t\nfallback_otlp_delivery=PASS\nremote_update_otlp_delivery=PASS\nactivation_failure_status=FAILED\nlast_working_config_rollback=PASS\ncollector_crash_restart=PASS\npost_restart_otlp_delivery=PASS\nsupervisor_process_crash_restart=PASS\nouter_manager_terminated_collector_before_restart=PASS\npost_supervisor_restart_otlp_delivery=PASS\n", runtime.GOOS, sha256.Sum256(remoteConfig), automaticRollbackObserved),
+			"test-summary.txt": fmt.Sprintf("platform=%s\nsupervisor=v0.165.0\ncollector=platform-pinned\nremote_config_sha256=%x\nautomatic_rollback_applied_status_observed=%t\nfallback_otlp_delivery=PASS\nremote_update_otlp_delivery=PASS\nactivation_failure_status=FAILED\nlast_working_config_rollback=PASS\ncollector_crash_restart=PASS\npost_restart_otlp_delivery=PASS\nsupervisor_process_crash_restart=PASS\nouter_manager_terminated_collector_before_restart=PASS\npost_supervisor_restart_otlp_delivery=PASS\n", runtime.GOOS, sha256.Sum256(remoteConfig), automaticRollbackObserved),
 		})
 	}
 }

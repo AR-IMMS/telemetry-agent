@@ -20,7 +20,7 @@ func TestRenderAllowlistedFallbackAndAuthenticatedConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(content)
-	for _, expected := range []string{"auth: bearertokenauth", "accepts_remote_config: true", "reports_remote_config: true", "$REMOTE_CONFIG", "automatic_config_rollback: true", "filename:", "opamp-supervisor.token"} {
+	for _, expected := range []string{"auth: bearertokenauth", "accepts_remote_config: true", "reports_available_components: true", "$REMOTE_CONFIG", "automatic_config_rollback: true", "filename:", "opamp-supervisor.token"} {
 		if !strings.Contains(text, expected) {
 			t.Fatalf("Supervisor config lacks %q: %s", expected, text)
 		}

@@ -58,8 +58,8 @@ func TestPR09MockFleetSupervisorConfigAndRollbackE2E(t *testing.T) {
 	versionCtx, versionCancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer versionCancel()
 	collectorVersion, err := exec.CommandContext(versionCtx, collectorPath, "--version").CombinedOutput()
-	if err != nil || !strings.Contains(string(collectorVersion), "version 0.160.0") {
-		t.Fatalf("Collector is not pinned v0.160.0: err=%v output=%s", err, collectorVersion)
+	if err != nil || !strings.Contains(string(collectorVersion), "version "+expectedCollectorVersion()) {
+		t.Fatalf("Collector is not pinned platform: err=%v output=%s", err, collectorVersion)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -293,7 +293,7 @@ func TestPR09MockFleetSupervisorConfigAndRollbackE2E(t *testing.T) {
 
 	if evidenceDir := strings.TrimSpace(os.Getenv(pr09MockFleetEvidenceEnv)); evidenceDir != "" {
 		writePR07AEvidence(t, evidenceDir, map[string]string{
-			"test-summary.txt": fmt.Sprintf("environment=%s/%s\nsupervisor=v0.160.0\ncollector=v0.160.0\nagent_enrollment_application=PASS\ndurable_binding=PASS\ncredential_store_to_supervisor_token=PASS\nsqlite_secret_absence=PASS\ncredential=Agent credential store; raw token omitted\nremote_config_sha256=%x\ninvalid_config_sha256=%x\nremote_config_otlp=PASS\nautomatic_rollback=PASS\nrollback_otlp=PASS\nactive_session_revocation=PASS\nsupervisor_reconnect_after_revocation=REJECTED\nrevoked_reconnect=HTTP_401\nproduction_fleet_core_interop=NOT_VERIFIED\n", runtime.GOOS, runtime.GOARCH, goodHash, invalidHash),
+			"test-summary.txt": fmt.Sprintf("environment=%s/%s\nsupervisor=v0.165.0\ncollector=platform-pinned\nagent_enrollment_application=PASS\ndurable_binding=PASS\ncredential_store_to_supervisor_token=PASS\nsqlite_secret_absence=PASS\ncredential=Agent credential store; raw token omitted\nremote_config_sha256=%x\ninvalid_config_sha256=%x\nremote_config_otlp=PASS\nautomatic_rollback=PASS\nrollback_otlp=PASS\nactive_session_revocation=PASS\nsupervisor_reconnect_after_revocation=REJECTED\nrevoked_reconnect=HTTP_401\nproduction_fleet_core_interop=NOT_VERIFIED\n", runtime.GOOS, runtime.GOARCH, goodHash, invalidHash),
 			"supervisor.log":   readPR09MockFleetSupervisorLog(t, filepath.Join(root, "supervisor-state", "agent.log")),
 			"sink-a.log":       tailPR07ATestOutput(sinkAOutput.String(), 60),
 			"sink-b.log":       tailPR07ATestOutput(sinkBOutput.String(), 100),

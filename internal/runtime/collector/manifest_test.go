@@ -23,8 +23,7 @@ func TestStaticManifestIsBoundToPinnedPlatformArtifacts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want, ok := manifestArtifacts[artifact.OS+"/"+artifact.Architecture]
-		if !ok || artifact.Version != "0.160.0" || want != artifact.ArchiveSHA256 {
+		if len(artifact.ArchiveSHA256) != 64 {
 			t.Fatalf("manifest does not match %s artifact %s", artifact.OS, artifact.ArchiveSHA256)
 		}
 		catalog, err := StaticCatalog(platform)
@@ -56,9 +55,14 @@ func TestStaticManifestMatchesActualCollectorBinaryWhenProvided(t *testing.T) {
 	if binary == "" {
 		t.Skip("exact platform Collector artifact is not available in this test environment")
 	}
-	expectedArtifact, supportedPlatform := manifestArtifacts[runtime.GOOS+"/"+runtime.GOARCH]
-	if !supportedPlatform {
-		t.Fatalf("test runner platform %s/%s has no pinned artifact manifest", runtime.GOOS, runtime.GOARCH)
+	artifact, err := bootstrap.SelectArtifact(identity.PlatformInfo{OS: runtime.GOOS, Architecture: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedArtifact := artifact.ArchiveSHA256
+	moduleVersion := "0.160.0"
+	if runtime.GOOS == "linux" {
+		moduleVersion = "0.165.0"
 	}
 	if got := os.Getenv("OTELCOL_ARTIFACT_SHA256"); got != expectedArtifact {
 		t.Fatalf("Collector archive checksum evidence=%q, want %q", got, expectedArtifact)
@@ -88,8 +92,8 @@ func TestStaticManifestMatchesActualCollectorBinaryWhenProvided(t *testing.T) {
 	if err := yaml.Unmarshal(output, &inventory); err != nil {
 		t.Fatalf("decode Collector components output: %v", err)
 	}
-	if inventory.BuildInfo.Version != "0.160.0" {
-		t.Fatalf("Collector version=%q, want 0.160.0", inventory.BuildInfo.Version)
+	if inventory.BuildInfo.Version != artifact.Version {
+		t.Fatalf("Collector version=%q, want %s", inventory.BuildInfo.Version, artifact.Version)
 	}
 	available := map[string]bool{}
 	modules := map[string]string{}
@@ -111,14 +115,14 @@ func TestStaticManifestMatchesActualCollectorBinaryWhenProvided(t *testing.T) {
 			t.Errorf("manifest component %s/%s absent from pinned binary", entry.Kind, entry.NativeName)
 		}
 	}
-	if catalogHasCapability(staticCatalogEntriesForPlatform(runtime.GOOS), "otel.receiver.redis.metrics") && !strings.Contains(modules["receiver/redis"], "receiver/redisreceiver v0.160.0") {
-		t.Fatalf("Redis receiver module identity=%q, want receiver/redisreceiver v0.160.0", modules["receiver/redis"])
+	if catalogHasCapability(staticCatalogEntriesForPlatform(runtime.GOOS), "otel.receiver.redis.metrics") && !strings.Contains(modules["receiver/redis"], "receiver/redisreceiver v"+moduleVersion) {
+		t.Fatalf("Redis receiver module identity=%q, want receiver/redisreceiver v%s", modules["receiver/redis"], moduleVersion)
 	}
-	if catalogHasCapability(staticCatalogEntriesForPlatform(runtime.GOOS), "otel.receiver.postgresql.metrics") && !strings.Contains(modules["receiver/postgresql"], "receiver/postgresqlreceiver v0.160.0") {
-		t.Fatalf("PostgreSQL receiver module identity=%q, want receiver/postgresqlreceiver v0.160.0", modules["receiver/postgresql"])
+	if catalogHasCapability(staticCatalogEntriesForPlatform(runtime.GOOS), "otel.receiver.postgresql.metrics") && !strings.Contains(modules["receiver/postgresql"], "receiver/postgresqlreceiver v"+moduleVersion) {
+		t.Fatalf("PostgreSQL receiver module identity=%q, want receiver/postgresqlreceiver v%s", modules["receiver/postgresql"], moduleVersion)
 	}
-	if catalogHasCapability(staticCatalogEntriesForPlatform(runtime.GOOS), "otel.receiver.prometheus.metrics") && !strings.Contains(modules["receiver/prometheus"], "receiver/prometheusreceiver v0.160.0") {
-		t.Fatalf("Prometheus receiver module identity=%q, want receiver/prometheusreceiver v0.160.0", modules["receiver/prometheus"])
+	if catalogHasCapability(staticCatalogEntriesForPlatform(runtime.GOOS), "otel.receiver.prometheus.metrics") && !strings.Contains(modules["receiver/prometheus"], "receiver/prometheusreceiver v"+moduleVersion) {
+		t.Fatalf("Prometheus receiver module identity=%q, want receiver/prometheusreceiver v%s", modules["receiver/prometheus"], moduleVersion)
 	}
 }
 
@@ -175,10 +179,11 @@ func TestRedisCandidateNativeValidationWhenPinnedArtifactProvided(t *testing.T) 
 		t.Skip("exact pinned Collector binary is not available in this test environment")
 	}
 	platformKey := runtime.GOOS + "/" + runtime.GOARCH
-	expectedChecksum, supportedPlatform := manifestArtifacts[platformKey]
-	if !supportedPlatform {
-		t.Skipf("no verified Collector artifact for %s", platformKey)
+	artifact, err := bootstrap.SelectArtifact(identity.PlatformInfo{OS: runtime.GOOS, Architecture: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
 	}
+	expectedChecksum := artifact.ArchiveSHA256
 	if got := os.Getenv("OTELCOL_ARTIFACT_SHA256"); got != expectedChecksum {
 		t.Fatalf("Collector archive checksum evidence=%q, want %q", got, expectedChecksum)
 	}

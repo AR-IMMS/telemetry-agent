@@ -22,7 +22,7 @@ import (
 
 func testCatalog(t *testing.T) Catalog {
 	t.Helper()
-	c, err := NewCatalog("0.160.0", "test-manifest", []Capability{{ID: "testreceiver", NativeName: "otlp", Kind: "receiver", OS: []string{"linux"}, Signals: []string{"metrics"}, Pipeline: "metrics"}})
+	c, err := NewCatalog("0.1.0", "test-manifest", []Capability{{ID: "testreceiver", NativeName: "otlp", Kind: "receiver", OS: []string{"linux"}, Signals: []string{"metrics"}, Pipeline: "metrics"}})
 	if err != nil {
 		t.Fatal(err)
 	}

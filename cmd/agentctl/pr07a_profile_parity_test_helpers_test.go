@@ -34,7 +34,7 @@ func runPR07ASupervisorApplicationProfileParity(t *testing.T, ctx context.Contex
   endpoint: ws://%s/v1/opamp
 capabilities:
   accepts_remote_config: true
-  reports_remote_config: true
+  reports_available_components: true
 agent:
   executable: %q
   config_files:
@@ -101,7 +101,7 @@ storage:
 	t.Logf("PR07A_SUPERVISOR_PROFILE_PARITY platform=%s profiles=redis,postgresql,prometheus fallback=PASS reconnect=PASS otlp=PASS", runtime.GOOS)
 	if evidenceDir != "" {
 		writePR07AEvidence(t, evidenceDir, map[string]string{
-			"profile-parity-summary.txt": fmt.Sprintf("platform=%s\nsupervisor=v0.160.0\ncollector=otelcol-contrib-v0.160.0\nprofiles=redis,postgresql,prometheus\nstartup_fallback=PASS\nserver_reconnect=PASS\npost_reconnect_profile_otlp_delivery=PASS\nnode_id=%s\n", runtime.GOOS, nodeID),
+			"profile-parity-summary.txt": fmt.Sprintf("platform=%s\nsupervisor=v0.165.0\ncollector=platform-pinned\nprofiles=redis,postgresql,prometheus\nstartup_fallback=PASS\nserver_reconnect=PASS\npost_reconnect_profile_otlp_delivery=PASS\nnode_id=%s\n", runtime.GOOS, nodeID),
 		})
 	}
 }

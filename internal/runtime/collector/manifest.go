@@ -3,19 +3,16 @@ package collectorruntime
 import (
 	"fmt"
 
-	"github.com/ar-imms/telemetry-agent/internal/runtime/bootstrap"
 	"github.com/ar-imms/telemetry-agent/internal/identity/host"
+	"github.com/ar-imms/telemetry-agent/internal/runtime/bootstrap"
 )
 
-const manifestVersion = "otelcol-contrib-0.160.0-artifacts-v4"
+const manifestVersion = "ar-imms-runtime-artifacts-v5"
 
-var manifestArtifacts = map[string]string{
-	"linux/amd64":   "7bb60c584c241c86261c2b8697cd3725dd8c56691f5ad5d98454eaa005b47b0c",
-	"windows/amd64": "d8de67cf9dc3ffe928610d52b192cb029365bb42dc79a23e0586c040c83293cf",
-}
+const windowsManifestDigest = "d8de67cf9dc3ffe928610d52b192cb029365bb42dc79a23e0586c040c83293cf"
 
 // StaticCatalogEntries declares generic receiver mappings for the pinned
-// v0.160.0 distribution. CI verifies each entry against each exact archive.
+// platform distributions. CI verifies each entry against each exact archive.
 var staticCatalogEntries = []Capability{
 	{ID: "otel.receiver.otlp.metrics", NativeName: "otlp", Kind: "receiver", OS: []string{"linux", "windows"}, Signals: []string{"metrics"}, Pipeline: "metrics"},
 	{ID: "otel.receiver.otlp.logs", NativeName: "otlp", Kind: "receiver", OS: []string{"linux", "windows"}, Signals: []string{"logs"}, Pipeline: "logs"},
@@ -37,9 +34,11 @@ func StaticCatalog(platform identity.PlatformInfo) (Catalog, error) {
 	if err != nil {
 		return Catalog{}, err
 	}
-	key := artifact.OS + "/" + artifact.Architecture
-	if artifact.Version != "0.160.0" || manifestArtifacts[key] == "" || artifact.ArchiveSHA256 != manifestArtifacts[key] {
-		return Catalog{}, fmt.Errorf("pinned Collector artifact does not match capability manifest")
+	if artifact.OS == "windows" && (artifact.Version != "0.160.0" || artifact.ArchiveSHA256 != windowsManifestDigest) {
+		return Catalog{}, fmt.Errorf("pinned Windows Collector artifact does not match capability manifest")
+	}
+	if artifact.OS == "linux" && (artifact.Version != "0.1.0" || artifact.BinaryName != "ar-imms-otelcol") {
+		return Catalog{}, fmt.Errorf("pinned Linux Collector artifact does not match capability manifest")
 	}
 	return NewCatalog(artifact.Version, manifestVersion, staticCatalogEntriesForPlatform(artifact.OS))
 }

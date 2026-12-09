@@ -114,7 +114,7 @@ func TestPR07BSupervisorAuthenticatesAndAppliesMockCorePolicy(t *testing.T) {
   auth: bearertokenauth
 capabilities:
   accepts_remote_config: true
-  reports_remote_config: true
+  reports_available_components: true
 agent:
   executable: %q
   bootstrap_timeout: 15s
@@ -205,7 +205,7 @@ func writePR07BSupervisorEvidence(t *testing.T, directory, supervisorLog string,
 		"supervisor.log": redactPR07BToken(supervisorLog, "pr07b-local-test-bearer-never-use-in-production"),
 		"status-summary.txt": fmt.Sprintf("status=%s\ndesired_revision=%d\napplied_revision=%d\nconfig_hash_sha256=%s\ninstance_identity_bound=%t\n",
 			report.Status, report.DesiredRevision, report.AppliedRevision, report.ConfigHash, report.InstanceUID != ""),
-		"run-summary.txt": "supervisor=v0.160.0\ncollector=otelcol-contrib-v0.160.0\ntransport=local-opamp-websocket\ncore=mockcore-over-https\nauth=supervisor-bearertokenauth-from-file\n",
+		"run-summary.txt": "supervisor=v0.165.0\ncollector=platform-pinned\ntransport=local-opamp-websocket\ncore=mockcore-over-https\nauth=supervisor-bearertokenauth-from-file\n",
 	}
 	for name, contents := range files {
 		if err := os.WriteFile(filepath.Join(directory, name), []byte(contents), 0600); err != nil {
