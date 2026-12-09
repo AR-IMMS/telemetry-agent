@@ -13,6 +13,7 @@ INSTALL_BIN="/usr/local/bin/agentctl"
 
 TOKEN=""
 FLEET_URL=""
+OPAMP_URL=""
 FLEET_CA_FILE=""
 ENV_NAME="${AR_IMMS_ENV:-}"
 HOST_TAGS=()
@@ -21,6 +22,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --token)         TOKEN="${2:-}"; shift 2 ;;
     --fleet-url)     FLEET_URL="${2:-}"; shift 2 ;;
+    --opamp-url)     OPAMP_URL="${2:-}"; shift 2 ;;
     --fleet-ca-file) FLEET_CA_FILE="${2:-}"; shift 2 ;;
     --env)           ENV_NAME="${2:-}"; shift 2 ;;
     --host-tag)      HOST_TAGS+=("${2:-}"); shift 2 ;;
@@ -79,14 +81,20 @@ tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "$TMP_DIR"
 install -m 0755 "${TMP_DIR}/agentctl" "$INSTALL_BIN"
 
 echo "Enrolling with Fleet Management Server (${FLEET_URL})..."
-ENROLL_ARGS=(enroll --fleet-origin "$FLEET_URL" --provision-supervisor)
+ENROLL_ARGS=(enroll --fleet-origin "$FLEET_URL")
 if [[ -n "$FLEET_CA_FILE" ]]; then
   ENROLL_ARGS+=(--fleet-ca-file "$FLEET_CA_FILE")
 fi
 AR_IMMS_FLEET_INVITATION_TOKEN="$TOKEN" "$INSTALL_BIN" "${ENROLL_ARGS[@]}"
 
 echo "Installing and starting systemd service..."
-INSTALL_ARGS=(install --opamp-server-url "$FLEET_URL" --opamp-credential-source fleet)
+INSTALL_ARGS=(install --opamp-credential-source fleet)
+if [[ -n "$OPAMP_URL" ]]; then
+  INSTALL_ARGS+=(--opamp-server-url "$OPAMP_URL")
+fi
+if [[ -n "$FLEET_CA_FILE" ]]; then
+  INSTALL_ARGS+=(--otlp-ca-file "$FLEET_CA_FILE")
+fi
 if [[ -n "$ENV_NAME" ]]; then
   INSTALL_ARGS+=(--env "$ENV_NAME")
 fi

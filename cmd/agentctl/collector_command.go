@@ -153,6 +153,16 @@ func runCollectorRuntime(
 		)
 	}()
 
+	opsDone := make(chan struct{})
+	if opsRunner := newRuntimeOperationsRunner(statePath, reporter); opsRunner != nil {
+		go func() {
+			defer close(opsDone)
+			_ = opsRunner.Run(runContext)
+		}()
+	} else {
+		close(opsDone)
+	}
+
 	runtimeErr := runRuntimeWithHealth(
 		runContext,
 		statePath,
@@ -162,6 +172,7 @@ func runCollectorRuntime(
 
 	cancelRun()
 	statusErr := <-statusDone
+	<-opsDone
 
 	if runtimeErr != nil {
 		return runtimeErr

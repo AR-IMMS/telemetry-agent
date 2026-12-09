@@ -12,6 +12,7 @@ function Install-ArImmsAgent {
         [Parameter(Mandatory = $true)]
         [string]$FleetUrl,
 
+        [string]$OpampUrl = "",
         [string]$FleetCaFile = "",
         [string]$Env = $env:AR_IMMS_ENV,
         [string[]]$HostTag = @(),
@@ -66,7 +67,7 @@ function Install-ArImmsAgent {
         Copy-Item -LiteralPath (Join-Path $extractDir "agentctl.exe") -Destination $agentBin -Force
 
         Write-Host "Enrolling with Fleet Management Server (${FleetUrl})..."
-        $enrollArgs = @("enroll", "--fleet-origin", $FleetUrl, "--provision-supervisor")
+        $enrollArgs = @("enroll", "--fleet-origin", $FleetUrl)
         if (-not [string]::IsNullOrWhiteSpace($FleetCaFile)) {
             $enrollArgs += @("--fleet-ca-file", $FleetCaFile)
         }
@@ -82,7 +83,13 @@ function Install-ArImmsAgent {
         }
 
         Write-Host "Installing and starting Windows Service..."
-        $installArgs = @("install", "--opamp-server-url", $FleetUrl, "--opamp-credential-source", "fleet")
+        $installArgs = @("install", "--opamp-credential-source", "fleet")
+        if (-not [string]::IsNullOrWhiteSpace($OpampUrl)) {
+            $installArgs += @("--opamp-server-url", $OpampUrl)
+        }
+        if (-not [string]::IsNullOrWhiteSpace($FleetCaFile)) {
+            $installArgs += @("--otlp-ca-file", $FleetCaFile)
+        }
         if (-not [string]::IsNullOrWhiteSpace($Env)) {
             $installArgs += @("--env", $Env)
         }

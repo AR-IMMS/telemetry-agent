@@ -62,6 +62,8 @@ func runEnrollment(
 		return usageError(stderr, flags, "--resume cannot be combined with --re-enroll")
 	}
 	var wizardToken string
+	var wizardEnv string
+	var wizardHostTags map[string]string
 	if !*resume && strings.TrimSpace(*fleetOrigin) == "" {
 		if tui.IsInteractiveTTY(stdout) {
 			wizardResult, wizardErr := tui.RunEnrollWizard(os.Stdin, stdout)
@@ -71,6 +73,8 @@ func runEnrollment(
 			}
 			*fleetOrigin = wizardResult.FleetOrigin
 			wizardToken = wizardResult.InvitationToken
+			wizardEnv = wizardResult.Environment
+			wizardHostTags = wizardResult.HostTags
 		} else {
 			return usageError(stderr, flags, "--fleet-origin is required unless --resume is set")
 		}
@@ -116,6 +120,20 @@ func runEnrollment(
 		if err := provision(*statePath, result.OpAMPEndpoint, strings.TrimSpace(*fleetCAFile)); err != nil {
 			fmt.Fprintf(stderr, "provision Fleet OpAMP Supervisor: %v\n", err)
 			return 1
+		}
+		if wizardEnv != "" || len(wizardHostTags) > 0 {
+			if _, updErr := newAgentStateStore(*statePath).Update(func(state *agentstate.State) error {
+				if wizardEnv != "" {
+					state.Supervisor.Environment = wizardEnv
+				}
+				if len(wizardHostTags) > 0 {
+					state.Supervisor.HostTags = wizardHostTags
+				}
+				return nil
+			}); updErr != nil {
+				fmt.Fprintf(stderr, "persist wizard environment/host tags: %v\n", updErr)
+				return 1
+			}
 		}
 	}
 

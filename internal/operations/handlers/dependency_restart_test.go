@@ -64,23 +64,31 @@ func TestDependencyRestartRejectsUnlistedOrMismatchedTargets(t *testing.T) {
 }
 
 func TestDependencyRestartExecutesForAllowlistedDependency(t *testing.T) {
-	restarter := &fakeDependencyRestarter{
-		obs: DependencyObservation{Name: "libre_hardware_monitor", Availability: "ready", Health: "healthy"},
-	}
-	handler := DependencyRestart{Restarter: restarter}
-	raw, err := handler.Execute(
-		context.Background(),
-		operations.RequestMetadata{Target: operations.Target{Kind: "managed_dependency", ProviderID: "agent", ResourceID: "libre_hardware_monitor"}},
-		DependencyRestartParameters{Name: "libre_hardware_monitor"},
-	)
-	if err != nil {
-		t.Fatalf("Execute() error = %v", err)
-	}
-	var got DependencyObservation
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Name != "libre_hardware_monitor" || got.Health != "healthy" || len(restarter.called) != 1 {
-		t.Fatalf("got=%+v called=%v", got, restarter.called)
+	for _, tc := range []struct {
+		input     string
+		canonical string
+	}{
+		{input: "libre_hardware_monitor", canonical: "libre-hardware-monitor"},
+		{input: "node-exporter", canonical: "node-exporter"},
+	} {
+		restarter := &fakeDependencyRestarter{
+			obs: DependencyObservation{Name: tc.canonical, Availability: "ready", Health: "healthy"},
+		}
+		handler := DependencyRestart{Restarter: restarter}
+		raw, err := handler.Execute(
+			context.Background(),
+			operations.RequestMetadata{Target: operations.Target{Kind: "managed_dependency", ProviderID: "agent", ResourceID: tc.input}},
+			DependencyRestartParameters{Name: tc.input},
+		)
+		if err != nil {
+			t.Fatalf("%s: Execute() error = %v", tc.input, err)
+		}
+		var got DependencyObservation
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Name != tc.canonical || got.Health != "healthy" || len(restarter.called) != 1 || restarter.called[0] != tc.canonical {
+			t.Fatalf("%s: got=%+v called=%v", tc.input, got, restarter.called)
+		}
 	}
 }

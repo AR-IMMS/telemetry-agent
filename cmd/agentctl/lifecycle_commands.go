@@ -77,8 +77,17 @@ func runInstall(
 	if *opampCredentialSource != "" && *opampCredentialSource != string(opampdomain.CredentialSourceFleet) {
 		return usageError(stderr, flags, "--opamp-credential-source must be fleet")
 	}
-	if *opampCredentialSource != "" && strings.TrimSpace(*opampServerURL) == "" {
-		return usageError(stderr, flags, "--opamp-credential-source requires --opamp-server-url")
+	resolvedOpAMPURL := strings.TrimSpace(*opampServerURL)
+	if *opampCredentialSource == string(opampdomain.CredentialSourceFleet) && resolvedOpAMPURL == "" {
+		if attempt, loadErr := newAgentFleetEnrollmentStore(agentinstallation.DefaultStatePath()).LoadAttempt(); loadErr == nil && attempt.Result != nil {
+			resolvedOpAMPURL = strings.TrimSpace(attempt.Result.OpAMPEndpoint)
+		}
+		if resolvedOpAMPURL == "" {
+			return usageError(stderr, flags, "--opamp-credential-source requires --opamp-server-url (or prior agentctl enroll)")
+		}
+		if err := agentinstallation.ValidateOpAMPServerURL(resolvedOpAMPURL); err != nil {
+			return usageError(stderr, flags, err.Error())
+		}
 	}
 
 	collectPlatform := deps.collectPlatform
@@ -118,7 +127,7 @@ func runInstall(
 		SourceBinaryPath: sourceBinaryPath,
 		GatewayEndpoint:  *gatewayEndpoint,
 		OTLPCAFile:       strings.TrimSpace(*otlpCAFile),
-		OpAMPServerURL:   *opampServerURL,
+		OpAMPServerURL:   resolvedOpAMPURL,
 		CredentialSource: opampdomain.CredentialSource(*opampCredentialSource),
 		Environment:      strings.TrimSpace(*envName),
 		HostTags:         hostTags,

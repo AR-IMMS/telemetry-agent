@@ -200,6 +200,7 @@ func (i Installer) Install(ctx context.Context, options Options) (Layout, error)
 			ConfigurationPath: layout.SupervisorConfigurationPath,
 			StateDirectory:    layout.SupervisorStateDirectory,
 			OpAMPServerURL:    opampServerURL,
+			ServerCAFile:      previousState.Supervisor.ServerCAFile,
 			CredentialSource:  credentialSource,
 			Environment:       strings.TrimSpace(options.Environment),
 			HostTags:          options.HostTags,

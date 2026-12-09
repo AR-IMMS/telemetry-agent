@@ -34,24 +34,29 @@ func (h DependencyRestart) Execute(ctx context.Context, request operations.Reque
 	if h.Restarter == nil {
 		return nil, &operations.OperationError{Code: "DEPENDENCY_RESTART_UNAVAILABLE", Message: "managed dependency restart is unavailable"}
 	}
-	name := strings.ToLower(strings.TrimSpace(parameters.Name))
+	name := canonicalDependencyName(parameters.Name)
+	targetID := canonicalDependencyName(request.Target.ResourceID)
 	if request.Target.Kind != "managed_dependency" || request.Target.ProviderID != "agent" ||
-		name == "" || len(name) > 128 || name != request.Target.ResourceID || !isAllowlistedDependency(name) {
+		name == "" || len(name) > 128 || name != targetID || !isAllowlistedDependency(name) {
 		return nil, &operations.OperationError{Code: "UNSUPPORTED_TARGET", Message: "request does not identify an allowlisted Agent-managed dependency"}
 	}
 	observation, err := h.Restarter.Restart(ctx, name)
 	if err != nil {
 		return nil, &operations.OperationError{Code: "DEPENDENCY_RESTART_FAILED", Message: "Agent could not restart the requested managed dependency"}
 	}
-	if observation.Name != name {
+	if canonicalDependencyName(observation.Name) != name {
 		return nil, fmt.Errorf("dependency restarter returned a mismatched identity")
 	}
 	return encodeBounded(observation)
 }
 
+func canonicalDependencyName(raw string) string {
+	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(raw)), "_", "-")
+}
+
 func isAllowlistedDependency(name string) bool {
-	switch name {
-	case "libre_hardware_monitor", "node_exporter", "windows_exporter":
+	switch canonicalDependencyName(name) {
+	case "libre-hardware-monitor", "node-exporter", "windows-exporter":
 		return true
 	default:
 		return false

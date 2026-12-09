@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/ar-imms/telemetry-agent/internal/agentstate"
 	fleetenrollment "github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/application"
@@ -56,9 +57,44 @@ func RunCollectorRuntime(
 	if err != nil {
 		return err
 	}
-	_ = healthReporter
 
-	return runManagedSupervisor(
+	teardownCtx, cancelTeardown := context.WithCancel(ctx)
+	defer cancelTeardown()
+	teardownDone := make(chan struct{})
+	coordinator := teardownCoordinator{
+		store:    store,
+		teardown: teardown,
+		lockPath: statePath + ".lock",
+	}
+	go func() {
+		defer close(teardownDone)
+		ticker := time.NewTicker(500 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			_ = coordinator.Apply(teardownCtx)
+			select {
+			case <-teardownCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+
+	reportState := func(cs runtimecontracts.CollectorState, lastErr string) {
+		if healthReporter == nil {
+			return
+		}
+		healthReporter.Report(runtimecontracts.RuntimeObservation{
+			CollectorState:        cs,
+			LastError:             lastErr,
+			ObservedAt:            time.Now().UTC(),
+			SupervisorConfigured:  true,
+			ConfigurationObserved: cs == runtimecontracts.CollectorStateReady,
+		})
+	}
+	reportState(runtimecontracts.CollectorStateStarting, "")
+
+	runErr := runManagedSupervisor(
 		ctx,
 		statePath,
 		state.Supervisor,
@@ -69,7 +105,19 @@ func RunCollectorRuntime(
 			HealthEndpoint:  collector.HealthEndpoint,
 			OTLPTokenFile:   otlpTokenFile,
 			OTLPCAFile:      collector.OTLPCAFile,
+			OnReady: func() error {
+				reportState(runtimecontracts.CollectorStateReady, "")
+				return nil
+			},
 		},
 		fleetEnrollmentStore,
 	)
+	cancelTeardown()
+	<-teardownDone
+	if runErr != nil {
+		reportState(runtimecontracts.CollectorStateFailed, runErr.Error())
+		return runErr
+	}
+	reportState(runtimecontracts.CollectorStateStopped, "")
+	return nil
 }

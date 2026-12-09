@@ -166,6 +166,9 @@ func newRuntimeOperationsRunner(statePath string, reporter agenthealth.Observati
 		}
 	}
 	var containerInspector handlers.ContainerInspector
+	if adapter, err := operationsdocker.New(dockerEndpoint); err == nil {
+		containerInspector = adapter
+	}
 	restartEnabled := operationsContainerRestartEnabled(os.Getenv(operationsRestartEnabledEnv))
 	var containerRestarter handlers.ContainerRestartRuntime
 	if restartEnabled {

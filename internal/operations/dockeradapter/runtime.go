@@ -62,6 +62,21 @@ func (r *Runtime) InspectForRestart(ctx context.Context, containerID string) (ha
 		RestartOptIn: item.Config.Labels[handlers.ContainerRestartOptInLabel] == "true"}, nil
 }
 
+// Inspect returns allowlisted container state for one exact 64-hex container ID.
+func (r *Runtime) Inspect(ctx context.Context, containerID string) (handlers.ContainerObservation, error) {
+	obs, err := r.InspectForRestart(ctx, containerID)
+	if err != nil {
+		return handlers.ContainerObservation{}, err
+	}
+	return handlers.ContainerObservation{
+		ID:           obs.ID,
+		State:        obs.State,
+		Health:       obs.Health,
+		RestartCount: obs.RestartCount,
+		StartedAt:    obs.StartedAt,
+	}, nil
+}
+
 // Restart issues exactly one request and leaves all retry and unknown-outcome handling to Operations.
 func (r *Runtime) Restart(ctx context.Context, containerID string) error {
 	if ctx == nil || r == nil || r.client == nil || !validContainerID(containerID) {
