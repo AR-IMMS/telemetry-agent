@@ -202,12 +202,10 @@ func (r managedAgentUninstallRequester) Request(
 		return fmt.Errorf("load Agent state: %w", err)
 	}
 
-	if strings.TrimSpace(state.Collector.ConfigRoot) == "" ||
-		strings.TrimSpace(state.Collector.BinaryPath) == "" ||
-		strings.TrimSpace(state.Collector.ConfigPath) == "" ||
+	if strings.TrimSpace(state.Collector.BinaryPath) == "" ||
 		strings.TrimSpace(state.Collector.GatewayEndpoint) == "" {
 		return fmt.Errorf(
-			"Collector context is not recorded; bootstrap the Collector first",
+			"Collector context is not recorded; install the Agent first",
 		)
 	}
 

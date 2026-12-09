@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	enrollment "github.com/ar-imms/telemetry-agent/internal/identity/enrollment/application"
 	"io"
 	"os"
 	"os/signal"
@@ -30,16 +29,11 @@ func writeRootHelp(output io.Writer) {
   agentctl <command> [options]
 
 Commands:
-  bootstrap   Bootstrap the OpenTelemetry Collector.
   dependency  Manage telemetry dependencies.
-  integration Manage desired Integration instances and local convergence diagnostics.
-  monitoring  Manage monitoring instances, templates, and proposals.
-  run         Run the OpenTelemetry Collector under supervision.
-  inventory   Read persisted resource discovery inventory.
-  discovery   Review and approve durable monitoring proposals.
+  run         Run the OpenTelemetry Collector under OpAMP supervision.
   status      Show live Agent health.
   doctor      Explain available health evidence and unknown dimensions.
-  enroll      Bind this Agent installation to an AR-IMMS Core node.
+  enroll      Enroll this Agent installation with the Fleet Management Server.
   service     Run the Windows Service dispatcher (Windows internal entrypoint).
   install     Install and start the Agent as a managed service.
   uninstall   Safely remove the Agent and its managed dependencies.
@@ -64,8 +58,6 @@ func runLegacy(
 	stderr io.Writer,
 	deps dependencies,
 ) int {
-	// Keep command dispatch separate from command-specific flag validation and effects.
-	// usage: agentctl <bootstrap|run|dependency> [command options]
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "usage error: command is required")
 		fmt.Fprintln(stderr)
@@ -75,23 +67,11 @@ func runLegacy(
 	}
 
 	switch args[0] {
-	case "bootstrap":
-		return runBootstrap(ctx, args[1:], stdout, stderr, deps)
-
 	case "run":
 		return runCollector(ctx, args[1:], stdout, stderr, deps)
 
 	case "dependency":
 		return runDependency(ctx, args[1:], stdout, stderr, deps)
-
-	case "inventory":
-		return runInventory(ctx, args[1:], stdout, stderr)
-
-	case "discovery":
-		return runDiscovery(ctx, args[1:], stdout, stderr)
-
-	case "integration":
-		return runIntegration(ctx, args[1:], stdout, stderr)
 
 	case "status":
 		return runStatus(ctx, args[1:], stdout, stderr, deps)
@@ -126,8 +106,6 @@ func runLegacy(
 		return 2
 	}
 }
-
-type enrollmentRunFunc func(context.Context, string, string, string, bool, bool) (enrollment.EnrollmentResult, error)
 
 func usageError(stderr io.Writer, flags *flag.FlagSet, message string) int {
 	fmt.Fprintln(stderr, "usage error: "+message)

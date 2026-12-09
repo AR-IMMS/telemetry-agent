@@ -13,10 +13,8 @@ import (
 	identityhost "github.com/ar-imms/telemetry-agent/internal/identity/host"
 	installationid "github.com/ar-imms/telemetry-agent/internal/identity/installation/domain"
 	identitysqlite "github.com/ar-imms/telemetry-agent/internal/identity/sqlite"
-	inventoryapp "github.com/ar-imms/telemetry-agent/internal/inventory/observation/application"
-	inventorydomain "github.com/ar-imms/telemetry-agent/internal/inventory/observation/domain"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/bootstrap"
 	dependency "github.com/ar-imms/telemetry-agent/internal/runtime/dependencies"
+	"github.com/ar-imms/telemetry-agent/internal/runtime/provisioning"
 )
 
 // dependencyEvidenceTimeout bounds dependency inspection
@@ -26,7 +24,7 @@ const dependencyEvidenceTimeout = time.Second
 // newAgentEnvironmentEvidence reads the persisted installation ID and local
 // host evidence without creating identity or asserting Core topology.
 func newAgentEnvironmentEvidence(statePath string) *identityhost.EnvironmentEvidence {
-	return newAgentEnvironmentEvidenceWithVersionInspector(statePath, bootstrap.InspectInstalledRuntimeVersions)
+	return newAgentEnvironmentEvidenceWithVersionInspector(statePath, provisioning.InspectInstalledRuntimeVersions)
 }
 
 func newAgentEnvironmentEvidenceWithVersionInspector(
@@ -114,29 +112,8 @@ func appendManagedRuntimeVersionEvidence(
 }
 
 func newAgentHealthEvidenceSources(statePath string) []agenthealth.EvidenceSource {
-	var inventory inventoryapp.ProviderStatusReader
-	inventory, _ = app.NewInventoryRepository(statePath).(inventoryapp.ProviderStatusReader)
-
+	_ = statePath
 	return []agenthealth.EvidenceSource{
-		func(ctx context.Context, now time.Time) agenthealth.ComponentEvidence {
-			if inventory == nil {
-				return agenthealth.EvaluateInventoryEvidence(now, nil, false, false)
-			}
-			statuses, truncated, err := inventory.ReadProviderStatuses(ctx, inventoryapp.MaxProviderStatusReadLimit)
-			observations := make([]agenthealth.InventoryProviderObservation, 0, len(statuses))
-			staleAfter := inventorydomain.DefaultPolicy().StaleAfter
-			for _, status := range statuses {
-				validUntil := time.Time{}
-				if !status.LastSuccessAt.IsZero() {
-					validUntil = status.LastSuccessAt.Add(staleAfter)
-				}
-				observations = append(observations, agenthealth.InventoryProviderObservation{
-					Enabled: status.Enabled, LastAttemptAt: status.LastAttemptAt,
-					LastSuccessValidUntil: validUntil, FailureObserved: status.LastErrorCode != "",
-				})
-			}
-			return agenthealth.EvaluateInventoryEvidence(now, observations, truncated, err == nil)
-		},
 		func(parent context.Context, now time.Time) agenthealth.ComponentEvidence {
 			ctx, cancel := context.WithTimeout(parent, dependencyEvidenceTimeout)
 			defer cancel()

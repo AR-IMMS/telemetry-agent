@@ -12,10 +12,8 @@ import (
 
 	agenthealth "github.com/ar-imms/telemetry-agent/internal/health"
 	credentialstore "github.com/ar-imms/telemetry-agent/internal/identity/credentials"
-	enrollment "github.com/ar-imms/telemetry-agent/internal/identity/enrollment/application"
 	"github.com/ar-imms/telemetry-agent/internal/identity/host"
 	identitysqlite "github.com/ar-imms/telemetry-agent/internal/identity/sqlite"
-	"github.com/ar-imms/telemetry-agent/internal/inventory/docker"
 	operations "github.com/ar-imms/telemetry-agent/internal/operations/command"
 	operationsdocker "github.com/ar-imms/telemetry-agent/internal/operations/dockeradapter"
 	"github.com/ar-imms/telemetry-agent/internal/operations/handlers"
@@ -36,20 +34,6 @@ const (
 	operationsDurableEnv        = "AR_IMMS_OPERATIONS_DURABLE"
 	operationsRestartEnabledEnv = "AR_IMMS_OPERATIONS_CONTAINER_RESTART_ENABLED"
 )
-
-type dockerOperationsInspector struct{ provider *docker.Provider }
-
-func (a dockerOperationsInspector) Inspect(ctx context.Context, id string) (handlers.ContainerObservation, error) {
-	if a.provider == nil {
-		return handlers.ContainerObservation{}, fmt.Errorf("Docker provider is unavailable")
-	}
-	observation, err := a.provider.InspectContainer(ctx, id)
-	if err != nil {
-		return handlers.ContainerObservation{}, err
-	}
-	return handlers.ContainerObservation{ID: observation.ID, Name: observation.Name, Image: observation.Image,
-		State: observation.State, Health: observation.Health, RestartCount: observation.RestartCount, StartedAt: observation.StartedAt}, nil
-}
 
 type dependencyOperationsInspector struct{ service dependency.Service }
 
@@ -153,7 +137,7 @@ func newRuntimeOperationsRunner(statePath string, reporter agenthealth.Observati
 		healthReader = provider
 	}
 	registry := operations.NewRegistry()
-	dockerEndpoint := strings.TrimSpace(os.Getenv(dockerDiscoveryEndpointEnv))
+	dockerEndpoint := strings.TrimSpace(os.Getenv("AR_IMMS_DOCKER_ENDPOINT"))
 	if dockerEndpoint == "" {
 		if runtime.GOOS == "windows" {
 			dockerEndpoint = "npipe:////./pipe/docker_engine"
@@ -162,11 +146,6 @@ func newRuntimeOperationsRunner(statePath string, reporter agenthealth.Observati
 		}
 	}
 	var containerInspector handlers.ContainerInspector
-	if provider, err := docker.NewProvider(dockerEndpoint); err == nil {
-		containerInspector = dockerOperationsInspector{provider: provider}
-	} else {
-		log.Printf("Remote container inspection unavailable code=operations_docker_adapter_error")
-	}
 	restartEnabled := operationsContainerRestartEnabled(os.Getenv(operationsRestartEnabledEnv))
 	var containerRestarter handlers.ContainerRestartRuntime
 	if restartEnabled {
@@ -214,7 +193,7 @@ func operationsBindingLoader(config operationsnats.Config, revision, credentialR
 	return func(context.Context) (operationsnats.BindingState, error) {
 		password, err := getCredential(credentialRef)
 		if err != nil {
-			if errors.Is(err, enrollment.ErrCredentialNotFound) {
+			if errors.Is(err, credentialstore.ErrCredentialNotFound) {
 				return operationsnats.BindingState{SchemaVersion: operationsnats.BindingSchemaV1,
 					Revision: revision, Active: false}, nil
 			}

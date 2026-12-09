@@ -14,8 +14,8 @@ import (
 	"github.com/ar-imms/telemetry-agent/internal/app"
 	identityhost "github.com/ar-imms/telemetry-agent/internal/identity/host"
 	identitysqlite "github.com/ar-imms/telemetry-agent/internal/identity/sqlite"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/bootstrap"
 	collectordomain "github.com/ar-imms/telemetry-agent/internal/runtime/collector/domain"
+	"github.com/ar-imms/telemetry-agent/internal/runtime/provisioning"
 	"github.com/ar-imms/telemetry-agent/internal/testsupport/sqlitefixture"
 )
 
@@ -80,7 +80,7 @@ func TestAgentEnvironmentEvidenceIncludesVerifiedCollectorVersion(t *testing.T) 
 		t.Fatalf("persist Agent installation ID: %v", err)
 	}
 
-	artifact, err := bootstrap.SelectArtifact(identityhost.PlatformInfo{OS: runtime.GOOS, Architecture: runtime.GOARCH})
+	artifact, err := provisioning.SelectArtifact(identityhost.PlatformInfo{OS: runtime.GOOS, Architecture: runtime.GOARCH})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,6 +23,41 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+type lockedTemplateE2EBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedTemplateE2EBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedTemplateE2EBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func startTemplateOTLPSink(t *testing.T, ctx context.Context, collectorBinary, dir string, output *lockedTemplateE2EBuffer) string {
+	t.Helper()
+	addr := reservePR07ATCPAddress(t)
+	cfgPath := filepath.Join(dir, "sink.yaml")
+	cfg := fmt.Sprintf("receivers:\n  otlp:\n    protocols:\n      grpc:\n        endpoint: %s\nexporters:\n  debug:\n    verbosity: detailed\nservice:\n  pipelines:\n    metrics:\n      receivers: [otlp]\n      exporters: [debug]\n", addr)
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatalf("write sink config: %v", err)
+	}
+	cmd := exec.CommandContext(ctx, collectorBinary, "--config="+cfgPath)
+	cmd.Stdout = output
+	cmd.Stderr = output
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start OTLP sink: %v", err)
+	}
+	t.Cleanup(func() { stopPR07ASupervisorProcess(cmd.Process); _ = cmd.Wait() })
+	return addr
+}
+
 func stopPR07ASupervisorProcess(process *os.Process) {
 	if process == nil {
 		return

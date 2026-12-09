@@ -13,6 +13,14 @@ import (
 	servicedomain "github.com/ar-imms/telemetry-agent/internal/runtime/service/domain"
 )
 
+func stateWithDependencyOwnership(t *testing.T, state agentstate.State, name string, resources []servicedomain.OwnedResource) agentstate.State {
+	t.Helper()
+	if err := state.RecordOwnership(name, resources); err != nil {
+		t.Fatalf("RecordOwnership(%q): %v", name, err)
+	}
+	return state
+}
+
 func TestTeardownCoordinatorExecutesAppliedOwnedDisable(
 	t *testing.T,
 ) {
@@ -21,9 +29,6 @@ func TestTeardownCoordinatorExecutesAppliedOwnedDisable(
 	)
 
 	if err := store.Save(stateWithDependencyOwnership(t, agentstate.State{
-		DesiredGeneration:   4,
-		ActivatedGeneration: 4,
-		AppliedGeneration:   4,
 		Dependencies: map[string]dependencydomain.DependencyState{
 			"node-exporter": {
 				Enabled: false,
@@ -98,8 +103,6 @@ func TestTeardownCoordinatorDoesNotHoldStateLockDuringExternalTeardown(
 ) {
 	store := agentstate.NewFileStore(filepath.Join(t.TempDir(), "state.json"))
 	if err := store.Save(stateWithDependencyOwnership(t, agentstate.State{
-		DesiredGeneration: 1,
-		AppliedGeneration: 1,
 		Dependencies: map[string]dependencydomain.DependencyState{
 			"node-exporter": {
 				PendingTeardown: &dependencydomain.PendingTeardown{
@@ -165,8 +168,6 @@ func TestTeardownSerializesWithDependencyReenable(t *testing.T) {
 	store := agentstate.NewFileStore(filepath.Join(root, "state.json"))
 	if err := store.Save(stateWithDependencyOwnership(t, agentstate.State{
 		Collector:         collectordomain.CollectorContext{ConfigPath: configPath},
-		DesiredGeneration: 1,
-		AppliedGeneration: 1,
 		Dependencies: map[string]dependencydomain.DependencyState{
 			"node-exporter": {
 				PendingTeardown: &dependencydomain.PendingTeardown{Action: dependencydomain.TeardownActionDisable, Generation: 1},

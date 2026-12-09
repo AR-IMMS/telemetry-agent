@@ -11,7 +11,6 @@ import (
 
 	"github.com/ar-imms/telemetry-agent/internal/agentstate"
 	"github.com/ar-imms/telemetry-agent/internal/identity/host"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/bootstrap"
 	collectordomain "github.com/ar-imms/telemetry-agent/internal/runtime/collector/domain"
 	"github.com/ar-imms/telemetry-agent/internal/runtime/dependencies"
 	dependencydomain "github.com/ar-imms/telemetry-agent/internal/runtime/dependencies/domain"
@@ -40,7 +39,6 @@ func TestManagedDependencyInstallerRequiresBootstrapBeforePhysicalInstall(
 				Name: "windows-exporter",
 			}, nil
 		},
-		bootstrap.OSCommandRunner{},
 	)
 
 	_, err := install(
@@ -51,7 +49,7 @@ func TestManagedDependencyInstallerRequiresBootstrapBeforePhysicalInstall(
 
 	if err == nil || !strings.Contains(
 		err.Error(),
-		"bootstrap the Collector before managing dependencies",
+		"install the Agent before managing dependencies",
 	) {
 		t.Fatalf("install() error = %v, want bootstrap-required error", err)
 	}
@@ -177,7 +175,6 @@ service:
 				},
 			}, nil
 		},
-		successfulBootstrapRunner{},
 	)
 
 	_, err = install(
@@ -220,32 +217,8 @@ service:
 			ownership[0],
 		)
 	}
-	if state.DesiredGeneration != 1 {
-		t.Fatalf(
-			"DesiredGeneration = %d, want 1",
-			state.DesiredGeneration,
-		)
-	}
-	if state.ActivatedGeneration != 0 {
-		t.Fatalf(
-			"ActivatedGeneration = %d, want 0 until Agent Service convergence",
-			state.ActivatedGeneration,
-		)
-	}
-
 	if _, err := os.Stat(targetPath); !os.IsNotExist(err) {
 		t.Fatalf("dependency install wrote Collector config before Agent Service convergence: stat error=%v", err)
-	}
-}
-
-type successfulBootstrapRunner struct{}
-
-func (successfulBootstrapRunner) Run(
-	context.Context,
-	bootstrap.Command,
-) bootstrap.CommandResult {
-	return bootstrap.CommandResult{
-		ExitCode: 0,
 	}
 }
 
@@ -347,7 +320,7 @@ func TestManagedDependencyLifecycleRequiresBootstrapBeforeChangingState(
 
 	if err == nil || !strings.Contains(
 		err.Error(),
-		"bootstrap the Collector before managing dependencies",
+		"install the Agent before managing dependencies",
 	) {
 		t.Fatalf("lifecycle() error = %v, want bootstrap-required error", err)
 	}
@@ -409,9 +382,6 @@ service:
 			ConfigPath:      targetPath,
 			GatewayEndpoint: "127.0.0.1:4317",
 		}
-		state.DesiredGeneration = 1
-		state.ActivatedGeneration = 1
-		state.AppliedGeneration = 1
 		state.Dependencies = map[string]dependencydomain.DependencyState{
 			"windows-exporter": {
 				Enabled: true,
@@ -430,7 +400,6 @@ service:
 				OS: "windows",
 			}, nil
 		},
-		successfulBootstrapRunner{},
 	)
 
 	err = lifecycle(
@@ -460,18 +429,6 @@ service:
 			"PendingTeardown.Action = %q, want %q",
 			dependency.PendingTeardown.Action,
 			dependencyLifecycleDisable,
-		)
-	}
-	if dependency.PendingTeardown.Generation != 2 {
-		t.Fatalf(
-			"PendingTeardown.Generation = %d, want 2",
-			dependency.PendingTeardown.Generation,
-		)
-	}
-	if state.ActivatedGeneration != 1 {
-		t.Fatalf(
-			"ActivatedGeneration = %d, want 1 until Agent Service convergence",
-			state.ActivatedGeneration,
 		)
 	}
 
@@ -543,9 +500,6 @@ service:
 			ConfigPath:      targetPath,
 			GatewayEndpoint: "127.0.0.1:4317",
 		}
-		state.DesiredGeneration = 1
-		state.ActivatedGeneration = 1
-		state.AppliedGeneration = 1
 		state.Dependencies = map[string]dependencydomain.DependencyState{
 			"windows-exporter": {
 				Enabled: false,
@@ -567,7 +521,6 @@ service:
 		func() (identity.PlatformInfo, error) {
 			return identity.PlatformInfo{OS: "windows"}, nil
 		},
-		successfulBootstrapRunner{},
 		func(
 			ctx context.Context,
 			name string,
@@ -622,18 +575,6 @@ service:
 			dependency.PendingTeardown,
 		)
 	}
-	if state.DesiredGeneration != 2 {
-		t.Fatalf(
-			"DesiredGeneration = %d, want 2",
-			state.DesiredGeneration,
-		)
-	}
-	if state.ActivatedGeneration != 1 {
-		t.Fatalf(
-			"ActivatedGeneration = %d, want 1 until Agent Service convergence",
-			state.ActivatedGeneration,
-		)
-	}
 
 	if _, err := os.Stat(targetPath); !os.IsNotExist(err) {
 		t.Fatalf("dependency enable wrote Collector config before Agent Service convergence: stat error=%v", err)
@@ -665,9 +606,6 @@ func TestManagedDependencyLifecycleRejectsEnableWithoutOwnership(
 			ConfigPath:      "otel.yaml",
 			GatewayEndpoint: "127.0.0.1:4317",
 		}
-		state.DesiredGeneration = 1
-		state.ActivatedGeneration = 1
-		state.AppliedGeneration = 1
 		state.Dependencies = map[string]dependencydomain.DependencyState{
 			"windows-exporter": {
 				Enabled: false,
@@ -683,7 +621,6 @@ func TestManagedDependencyLifecycleRejectsEnableWithoutOwnership(
 	enableCalls := 0
 
 	lifecycle := newManagedDependencyLifecycle(
-		nil,
 		nil,
 		func(
 			context.Context,
@@ -722,11 +659,5 @@ func TestManagedDependencyLifecycleRejectsEnableWithoutOwnership(
 	}
 	if state.Dependencies["windows-exporter"].Enabled {
 		t.Fatal("windows-exporter Enabled = true, want false")
-	}
-	if state.DesiredGeneration != 1 {
-		t.Fatalf(
-			"DesiredGeneration = %d, want 1",
-			state.DesiredGeneration,
-		)
 	}
 }

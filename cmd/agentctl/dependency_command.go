@@ -15,10 +15,9 @@ func writeDependencyHelp(output io.Writer) {
 
 Commands:
   list                               List dependencies available on this operating system.
-  install [dependency-name]          Install by name or select in a terminal.
+  install <dependency-name>          Install a managed dependency by name.
   status [--state-path <path>]       Show lifecycle status of managed dependencies.
   pending [--state-path <path>]      List scheduled dependency teardowns.
-  configure [--state-path <path>]     Configure enabled managed dependencies in a terminal.
   disable <dependency-name> [--state-path <path>]
                                     Persist desired disable; Agent Service converges asynchronously.
   uninstall <dependency-name> [--state-path <path>]
@@ -91,8 +90,6 @@ func runDependency(ctx context.Context, args []string, stdout io.Writer, stderr 
 		return runDependencyStatus(ctx, args, stdout, stderr, deps)
 	case "pending":
 		return runDependencyPending(ctx, args, stdout, stderr, deps)
-	case "configure":
-		return runDependencyConfigure(ctx, args, stdout, stderr, deps)
 	case "disable", "uninstall":
 		return runDependencyLifecycle(ctx, args, stdout, stderr, deps)
 	case "install":

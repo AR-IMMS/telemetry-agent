@@ -24,8 +24,7 @@ import (
 	fleethttp "github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/delivery/http"
 	identity "github.com/ar-imms/telemetry-agent/internal/identity/host"
 	installationapp "github.com/ar-imms/telemetry-agent/internal/identity/installation/application"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/bootstrap"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/collector/supervisor"
+	"github.com/ar-imms/telemetry-agent/internal/runtime/provisioning"
 	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
 	"github.com/ar-imms/telemetry-agent/internal/testsupport/sqlitefixture"
 )
@@ -72,7 +71,7 @@ func TestSecureOTLPSupervisorUAT(t *testing.T) {
 		}
 	}
 	platform := identity.PlatformInfo{OS: runtime.GOOS, Architecture: runtime.GOARCH}
-	supervisorArtifact, err := bootstrap.SelectSupervisorArtifact(platform)
+	supervisorArtifact, err := provisioning.SelectSupervisorArtifact(platform)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,16 +201,15 @@ service:
 	if runtime.GOOS == "linux" {
 		startSecureOTLPUATOpAMPRelay(t, result.OpAMPEndpoint)
 	}
-	options := supervisor.Options{
+	options := SupervisorCollectorOptions{
 		BinaryPath: collectorPath, ConfigPath: configPath,
 		HealthEndpoint: healthEndpoint, GatewayEndpoint: gatewayEndpoint,
-		OTLPTokenFile: tokenFile, StartupTimeout: 30 * time.Second, ShutdownTimeout: 10 * time.Second,
+		OTLPTokenFile: tokenFile,
 	}
 	runContext, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() {
-		done <- runManagedSupervisor(runContext, statePath, managed, options,
-			sqlitefixture.NewEnrollmentStore(statePath), fleetRepo)
+		done <- runManagedSupervisor(runContext, statePath, managed, options, fleetRepo)
 	}()
 	defer func() {
 		stop()

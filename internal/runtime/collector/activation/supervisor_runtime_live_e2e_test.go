@@ -18,8 +18,7 @@ import (
 	"time"
 
 	"github.com/ar-imms/telemetry-agent/internal/identity/host"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/bootstrap"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/collector/supervisor"
+	"github.com/ar-imms/telemetry-agent/internal/runtime/provisioning"
 	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
 	"github.com/ar-imms/telemetry-agent/internal/testsupport/sqlitefixture"
 )
@@ -37,7 +36,7 @@ func TestManagedSupervisorRuntimeDeliversOTLP(t *testing.T) {
 		t.Fatal("verified Supervisor and Collector binary paths are required")
 	}
 	platform := identity.PlatformInfo{OS: runtime.GOOS, Architecture: runtime.GOARCH}
-	artifact, err := bootstrap.SelectSupervisorArtifact(platform)
+	artifact, err := provisioning.SelectSupervisorArtifact(platform)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,18 +106,16 @@ service:
 			writeSupervisorRuntimeFailureEvidence(t, managed.StateDirectory, root)
 		}
 	})
-	options := supervisor.Options{
+	options := SupervisorCollectorOptions{
 		BinaryPath:      collectorPath,
 		ConfigPath:      collectorConfig,
 		HealthEndpoint:  healthEndpoint,
 		GatewayEndpoint: sinkEndpoint,
-		StartupTimeout:  30 * time.Second,
-		ShutdownTimeout: 10 * time.Second,
 	}
 	runContext, stopRuntime := context.WithCancel(ctx)
 	runtimeDone := make(chan error, 1)
 	go func() {
-		runtimeDone <- runManagedSupervisor(runContext, statePath, managed, options, sqlitefixture.NewEnrollmentStore(statePath), sqlitefixture.NewFleetEnrollmentStore(statePath))
+		runtimeDone <- runManagedSupervisor(runContext, statePath, managed, options, sqlitefixture.NewFleetEnrollmentStore(statePath))
 	}()
 	waitForSupervisorRuntimeReadiness(t, ctx, runtimeDone, healthEndpoint)
 	waitForSupervisorSinkTelemetry(t, ctx, runtimeDone, sink)

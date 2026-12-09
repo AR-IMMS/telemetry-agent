@@ -6,8 +6,6 @@ import (
 
 	dependencycommands "github.com/ar-imms/telemetry-agent/internal/cli/commands/dependency"
 	healthcommands "github.com/ar-imms/telemetry-agent/internal/cli/commands/health"
-	inventorycommands "github.com/ar-imms/telemetry-agent/internal/cli/commands/inventory"
-	monitoringcommands "github.com/ar-imms/telemetry-agent/internal/cli/commands/monitoring"
 	"github.com/spf13/cobra"
 )
 
@@ -61,8 +59,7 @@ func newRootCommand(dispatch Dispatch, stdout, stderr io.Writer, rootHelp func(i
 	})
 
 	for _, name := range []string{
-		"bootstrap", "integration", "run",
-		"discovery", "enroll", "install", "uninstall",
+		"run", "enroll", "install", "uninstall",
 	} {
 		root.AddCommand(newLegacyCommand(name, false, dispatch, exitCode))
 	}
@@ -72,13 +69,7 @@ func newRootCommand(dispatch Dispatch, stdout, stderr io.Writer, rootHelp func(i
 	root.AddCommand(dependencycommands.NewCommand(dispatch, func(code int) {
 		*exitCode = code
 	}))
-	root.AddCommand(inventorycommands.NewCommand(dispatch, func(code int) {
-		*exitCode = code
-	}))
 	root.AddCommand(newLegacyCommand("service", true, dispatch, exitCode))
-	root.AddCommand(monitoringcommands.NewCommand(dispatch, func(code int) {
-		*exitCode = code
-	}))
 	return root
 }
 

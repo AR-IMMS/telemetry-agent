@@ -10,7 +10,6 @@ import (
 
 	"github.com/ar-imms/telemetry-agent/internal/agentstate"
 	"github.com/ar-imms/telemetry-agent/internal/identity/host"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/bootstrap"
 	"github.com/ar-imms/telemetry-agent/internal/runtime/dependencies"
 	"github.com/ar-imms/telemetry-agent/internal/runtime/lifecyclelock"
 )
@@ -50,10 +49,8 @@ type managedDependencyInstaller struct {
 func newManagedDependencyInstaller(
 	collectPlatform func() (identity.PlatformInfo, error),
 	install dependencyInstallFunc,
-	runner bootstrap.CommandRunner,
 ) managedDependencyInstallFunc {
 	_ = collectPlatform // platform data is consumed by Agent Service reconciliation.
-	_ = runner
 	installer := managedDependencyInstaller{install: install}
 
 	return installer.Install
@@ -65,7 +62,6 @@ type managedDependencyLifecycle struct {
 
 func newManagedDependencyLifecycle(
 	collectPlatform func() (identity.PlatformInfo, error),
-	runner bootstrap.CommandRunner,
 	enablers ...dependencyEnableFunc,
 ) managedDependencyLifecycleFunc {
 	enable := defaultEnableDependency
@@ -75,7 +71,6 @@ func newManagedDependencyLifecycle(
 	}
 
 	_ = collectPlatform // platform data is consumed by Agent Service reconciliation.
-	_ = runner
 	lifecycle := managedDependencyLifecycle{enable: enable}
 
 	return lifecycle.Apply
@@ -100,23 +95,21 @@ func (l managedDependencyLifecycle) Apply(
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf(
-				"bootstrap the Collector before managing dependencies",
+				"install the Agent before managing dependencies",
 			)
 		}
 
 		return fmt.Errorf("load Agent lifecycle state: %w", err)
 	}
 
-	if strings.TrimSpace(state.Collector.ConfigRoot) == "" ||
-		strings.TrimSpace(state.Collector.BinaryPath) == "" ||
-		strings.TrimSpace(state.Collector.ConfigPath) == "" ||
+	if strings.TrimSpace(state.Collector.BinaryPath) == "" ||
 		strings.TrimSpace(state.Collector.GatewayEndpoint) == "" {
 		return fmt.Errorf(
-			"bootstrap the Collector before managing dependencies",
+			"install the Agent before managing dependencies",
 		)
 	}
 	lifecycleLock, err := lifecyclelock.Acquire(
-		state.Collector.ConfigPath + ".lifecycle",
+		statePath + ".lifecycle",
 	)
 	if err != nil {
 		return fmt.Errorf("acquire Agent lifecycle lock: %w", err)
@@ -236,7 +229,7 @@ func (i managedDependencyInstaller) Install(
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return dependency.InstallResult{}, fmt.Errorf(
-				"bootstrap the Collector before managing dependencies",
+				"install the Agent before managing dependencies",
 			)
 		}
 
@@ -246,12 +239,10 @@ func (i managedDependencyInstaller) Install(
 		)
 	}
 
-	if strings.TrimSpace(state.Collector.ConfigRoot) == "" ||
-		strings.TrimSpace(state.Collector.BinaryPath) == "" ||
-		strings.TrimSpace(state.Collector.ConfigPath) == "" ||
+	if strings.TrimSpace(state.Collector.BinaryPath) == "" ||
 		strings.TrimSpace(state.Collector.GatewayEndpoint) == "" {
 		return dependency.InstallResult{}, fmt.Errorf(
-			"bootstrap the Collector before managing dependencies",
+			"install the Agent before managing dependencies",
 		)
 	}
 
@@ -261,7 +252,7 @@ func (i managedDependencyInstaller) Install(
 		)
 	}
 	lifecycleLock, err := lifecyclelock.Acquire(
-		state.Collector.ConfigPath + ".lifecycle",
+		statePath + ".lifecycle",
 	)
 	if err != nil {
 		return dependency.InstallResult{}, fmt.Errorf("acquire Agent lifecycle lock: %w", err)

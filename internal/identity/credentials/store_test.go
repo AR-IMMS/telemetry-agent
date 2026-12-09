@@ -8,8 +8,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-
-	enrollment "github.com/ar-imms/telemetry-agent/internal/identity/enrollment/application"
 )
 
 func TestStorePersistsAcrossRestartAndReplacesAtomically(t *testing.T) {
@@ -32,7 +30,7 @@ func TestStorePersistsAcrossRestartAndReplacesAtomically(t *testing.T) {
 	if err := restarted.Delete("bootstrap/attempt-1"); err != nil {
 		t.Fatalf("repeated Delete() error = %v", err)
 	}
-	if _, err := restarted.Get("bootstrap/attempt-1"); err != enrollment.ErrCredentialNotFound {
+	if _, err := restarted.Get("bootstrap/attempt-1"); err != ErrCredentialNotFound {
 		t.Fatalf("Get() error = %v, want ErrCredentialNotFound", err)
 	}
 }

@@ -1,7 +1,6 @@
 package agentstate
 
 import (
-	activationdomain "github.com/ar-imms/telemetry-agent/internal/runtime/collector/activation/domain"
 	collectordomain "github.com/ar-imms/telemetry-agent/internal/runtime/collector/domain"
 	dependencyapplication "github.com/ar-imms/telemetry-agent/internal/runtime/dependencies/application"
 	dependencydomain "github.com/ar-imms/telemetry-agent/internal/runtime/dependencies/domain"
@@ -10,15 +9,10 @@ import (
 	servicedomain "github.com/ar-imms/telemetry-agent/internal/runtime/service/domain"
 )
 
-// State is the Agent-owned desired state persisted on the local machine.
+// State is the Agent-owned operational state persisted on the local machine.
 type State struct {
-	Collector           collectordomain.CollectorContext `json:"collector"`
-	Supervisor          opampdomain.SupervisorContext    `json:"supervisor,omitempty"`
-	DesiredGeneration   uint64                           `json:"desiredGeneration"`
-	ActivatedGeneration uint64                           `json:"activatedGeneration"`
-	AppliedGeneration   uint64                           `json:"appliedGeneration"`
-	// PendingActivation supports recovery between config promotion and commit.
-	PendingActivation   *activationdomain.PendingActivation         `json:"pendingActivation,omitempty"`
+	Collector           collectordomain.CollectorContext         `json:"collector"`
+	Supervisor          opampdomain.SupervisorContext            `json:"supervisor,omitempty"`
 	Dependencies        map[string]dependencydomain.DependencyState `json:"-"`
 	Installation        *servicedomain.AgentInstallation            `json:"installation,omitempty"`
 	dependencyOwnership map[string]*servicedomain.OwnershipRecord
@@ -55,32 +49,14 @@ func (s State) Clone() State {
 		installation.Ownership.Resources = append([]servicedomain.OwnedResource(nil), installation.Ownership.Resources...)
 		cloned.Installation = &installation
 	}
-	if s.PendingActivation != nil {
-		pending := *s.PendingActivation
-		if s.PendingActivation.Candidate != nil {
-			candidate := *s.PendingActivation.Candidate
-			pending.Candidate = &candidate
+	if s.Supervisor.HostTags != nil {
+		tags := make(map[string]string, len(s.Supervisor.HostTags))
+		for k, v := range s.Supervisor.HostTags {
+			tags[k] = v
 		}
-		cloned.PendingActivation = &pending
+		cloned.Supervisor.HostTags = tags
 	}
 	return cloned
-}
-
-// RequiresApply reports whether the Collector must reload an activated
-// configuration generation.
-func (s State) RequiresApply() bool {
-	return s.activationState().RequiresApply()
-}
-
-// MarkGenerationApplied records that the Collector is healthy with one
-// activated configuration generation.
-func (s *State) MarkGenerationApplied(generation uint64) error {
-	next, err := s.activationState().MarkGenerationApplied(generation)
-	if err != nil {
-		return err
-	}
-	s.applyActivationState(next)
-	return nil
 }
 
 // EnableDependency enables one dependency in desired state. It advances the
@@ -184,14 +160,11 @@ func (s State) dependencySnapshot() dependencyapplication.Snapshot {
 		dependencies[name] = dependency
 	}
 	return dependencyapplication.Snapshot{
-		DesiredGeneration: s.DesiredGeneration,
-		AppliedGeneration: s.AppliedGeneration,
-		Dependencies:      dependencies,
+		Dependencies: dependencies,
 	}
 }
 
 func (s *State) applyDependencySnapshot(snapshot dependencyapplication.Snapshot) {
-	s.DesiredGeneration = snapshot.DesiredGeneration
 	s.Dependencies = snapshot.Dependencies
 	for name := range s.dependencyOwnership {
 		if _, exists := s.Dependencies[name]; !exists {

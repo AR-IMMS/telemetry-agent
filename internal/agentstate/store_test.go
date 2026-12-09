@@ -24,7 +24,6 @@ func TestFileStorePersistsDesiredState(t *testing.T) {
 			GatewayEndpoint: "127.0.0.1:4317",
 			HealthEndpoint:  "http://127.0.0.1:13133",
 		},
-		DesiredGeneration: 3,
 		Dependencies: map[string]dependencydomain.DependencyState{
 			"node-exporter": {
 				Enabled: true,
@@ -103,23 +102,23 @@ func TestFileStoreUpdateCreatesMissingParentDirectory(t *testing.T) {
 	store := NewFileStore(statePath)
 
 	got, err := store.Update(func(state *State) error {
-		state.DesiredGeneration = 1
+		state.Supervisor.Environment = "prod"
 
 		return nil
 	})
 	if err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
-	if got.DesiredGeneration != 1 {
-		t.Fatalf("DesiredGeneration = %d, want 1", got.DesiredGeneration)
+	if got.Supervisor.Environment != "prod" {
+		t.Fatalf("Environment = %q, want prod", got.Supervisor.Environment)
 	}
 
 	persisted, err := store.Load()
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if persisted.DesiredGeneration != 1 {
-		t.Fatalf("persisted DesiredGeneration = %d, want 1", persisted.DesiredGeneration)
+	if persisted.Supervisor.Environment != "prod" {
+		t.Fatalf("persisted Environment = %q, want prod", persisted.Supervisor.Environment)
 	}
 }
 
@@ -127,9 +126,8 @@ func TestLoadWaitsForUpdateToReleaseStateLock(t *testing.T) {
 	store := NewFileStore(filepath.Join(t.TempDir(), "state.json"))
 
 	if err := store.Save(State{
-		DesiredGeneration:   1,
-		ActivatedGeneration: 1,
-		Dependencies:        map[string]dependencydomain.DependencyState{},
+		Supervisor:   opampdomain.SupervisorContext{Environment: "staging"},
+		Dependencies: map[string]dependencydomain.DependencyState{},
 	}); err != nil {
 		t.Fatalf("Save() error = %v", err)
 	}
@@ -152,7 +150,7 @@ func TestLoadWaitsForUpdateToReleaseStateLock(t *testing.T) {
 			close(mutationStarted)
 			<-releaseMutation
 
-			state.DesiredGeneration = 2
+			state.Supervisor.Environment = "prod"
 
 			return nil
 		})

@@ -90,9 +90,6 @@ func (c teardownCoordinator) applyDependency(
 		return nil
 	}
 	pending := *dependency.PendingTeardown
-	if pending.Generation > state.AppliedGeneration {
-		return nil
-	}
 
 	if state.OwnsDependency(name) {
 		resources := state.OwnedDependencyResources(name)

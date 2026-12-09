@@ -3,13 +3,15 @@ package credentials
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-
-	enrollment "github.com/ar-imms/telemetry-agent/internal/identity/enrollment/application"
 )
+
+// ErrCredentialNotFound indicates no protected credential exists for the given reference.
+var ErrCredentialNotFound = errors.New("credential not found")
 
 // Store persists credentials outside SQLite in a service-scoped protected
 // directory. Platform files enforce OS-specific encryption or permissions.
@@ -186,7 +188,7 @@ func (s Store) getBytes(reference string) ([]byte, error) {
 	content, err := readSecretFile(s.directory, s.path(reference))
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, enrollment.ErrCredentialNotFound
+			return nil, ErrCredentialNotFound
 		}
 		return nil, fmt.Errorf("read protected credential: %w", err)
 	}
