@@ -20,22 +20,28 @@ import (
 	operationsnats "github.com/ar-imms/telemetry-agent/internal/operations/nats"
 	operationssqlite "github.com/ar-imms/telemetry-agent/internal/operations/sqlite"
 	"github.com/ar-imms/telemetry-agent/internal/runtime/dependencies"
+	dependencydomain "github.com/ar-imms/telemetry-agent/internal/runtime/dependencies/domain"
 	"github.com/ar-imms/telemetry-agent/internal/runtime/lifecyclelock"
+	servicedomain "github.com/ar-imms/telemetry-agent/internal/runtime/service/domain"
 )
 
 const (
-	operationsURLEnv            = "AR_IMMS_OPERATIONS_NATS_URL"
-	operationsUserEnv           = "AR_IMMS_OPERATIONS_NATS_USER"
-	operationsPasswordRefEnv    = "AR_IMMS_OPERATIONS_NATS_PASSWORD_REF"
-	operationsCAEnv             = "AR_IMMS_OPERATIONS_NATS_CA_FILE"
-	operationsBindingIDEnv      = "AR_IMMS_OPERATIONS_BINDING_ID"
-	operationsRevisionEnv       = "AR_IMMS_OPERATIONS_BINDING_REVISION"
-	operationsStreamEnv         = "AR_IMMS_OPERATIONS_STREAM"
-	operationsDurableEnv        = "AR_IMMS_OPERATIONS_DURABLE"
-	operationsRestartEnabledEnv = "AR_IMMS_OPERATIONS_CONTAINER_RESTART_ENABLED"
+	operationsURLEnv                 = "AR_IMMS_OPERATIONS_NATS_URL"
+	operationsUserEnv                = "AR_IMMS_OPERATIONS_NATS_USER"
+	operationsPasswordRefEnv         = "AR_IMMS_OPERATIONS_NATS_PASSWORD_REF"
+	operationsSignatureSecretRefEnv  = "AR_IMMS_OPERATIONS_SIGNATURE_SECRET_REF"
+	operationsCAEnv                  = "AR_IMMS_OPERATIONS_NATS_CA_FILE"
+	operationsBindingIDEnv           = "AR_IMMS_OPERATIONS_BINDING_ID"
+	operationsRevisionEnv            = "AR_IMMS_OPERATIONS_BINDING_REVISION"
+	operationsStreamEnv              = "AR_IMMS_OPERATIONS_STREAM"
+	operationsDurableEnv             = "AR_IMMS_OPERATIONS_DURABLE"
+	operationsRestartEnabledEnv      = "AR_IMMS_OPERATIONS_CONTAINER_RESTART_ENABLED"
 )
 
-type dependencyOperationsInspector struct{ service dependency.Service }
+type dependencyOperationsInspector struct {
+	service   dependency.Service
+	statePath string
+}
 
 func (a dependencyOperationsInspector) Inspect(ctx context.Context, name string) (handlers.DependencyObservation, error) {
 	status, err := a.service.Status(ctx, name)
@@ -43,6 +49,20 @@ func (a dependencyOperationsInspector) Inspect(ctx context.Context, name string)
 		return handlers.DependencyObservation{}, err
 	}
 	return handlers.DependencyObservation{Name: name, Availability: string(status.Availability), Health: string(status.Health), Drifted: status.Drifted}, nil
+}
+
+func (a dependencyOperationsInspector) Restart(ctx context.Context, name string) (handlers.DependencyObservation, error) {
+	var resources []servicedomain.OwnedResource
+	if a.statePath != "" {
+		if currentState, err := newAgentStateStore(a.statePath).Load(); err == nil {
+			resources = currentState.OwnedDependencyResources(name)
+		}
+	}
+	_ = a.service.Teardown(ctx, name, dependencydomain.TeardownActionDisable, resources)
+	if err := a.service.Enable(ctx, name, resources); err != nil {
+		return handlers.DependencyObservation{}, err
+	}
+	return a.Inspect(ctx, name)
 }
 
 type managedOperationsRunner struct {
@@ -156,9 +176,12 @@ func newRuntimeOperationsRunner(statePath string, reporter agenthealth.Observati
 		}
 	}
 	var dependencyInspector handlers.DependencyInspector
+	var dependencyRestarter handlers.DependencyRestarter
 	platform, platformErr := identity.CollectPlatformInfo()
 	if catalog, catalogErr := defaultDependencyCatalog(); catalogErr == nil && platformErr == nil {
-		dependencyInspector = dependencyOperationsInspector{service: dependency.Service{Catalog: catalog, OS: platform.OS}}
+		depAdapter := dependencyOperationsInspector{service: dependency.Service{Catalog: catalog, OS: platform.OS}, statePath: statePath}
+		dependencyInspector = depAdapter
+		dependencyRestarter = depAdapter
 	} else {
 		log.Printf("Remote dependency inspection unavailable code=operations_dependency_catalog_error")
 	}
@@ -169,6 +192,9 @@ func newRuntimeOperationsRunner(statePath string, reporter agenthealth.Observati
 		},
 		func() error {
 			return operations.Register(registry, handlers.DependencyInspect{Dependencies: dependencyInspector})
+		},
+		func() error {
+			return operations.Register(registry, handlers.DependencyRestart{Restarter: dependencyRestarter})
 		},
 	} {
 		if err := registration(); err != nil {
@@ -182,8 +208,26 @@ func newRuntimeOperationsRunner(statePath string, reporter agenthealth.Observati
 			return nil
 		}
 	}
+	var verifier operations.EnvelopeVerifier
+	requireSignature := false
+	if sigSecretRef := strings.TrimSpace(os.Getenv(operationsSignatureSecretRefEnv)); sigSecretRef != "" {
+		secret, sigErr := credentials.Get(sigSecretRef)
+		if sigErr != nil || strings.TrimSpace(secret) == "" {
+			log.Printf("Remote Operations disabled code=operations_signature_secret_unavailable")
+			return nil
+		}
+		verifier = operations.HMACSHA256Verifier{Secret: []byte(secret)}
+		requireSignature = true
+	}
 	journal := operationssqlite.New(store)
-	executor := &operations.Executor{Registry: registry, Store: journal, InstallationID: installationID.String(), BindingID: bindingID}
+	executor := &operations.Executor{
+		Registry:         registry,
+		Store:            journal,
+		Verifier:         verifier,
+		RequireSignature: requireSignature,
+		InstallationID:   installationID.String(),
+		BindingID:        bindingID,
+	}
 	return &managedOperationsRunner{runner: &operationsnats.Runner{Config: config, Binding: loadBinding, Executor: executor, Outbox: journal},
 		journal: journal, lockPath: statePath + ".operations"}
 }
@@ -208,4 +252,5 @@ func operationsBindingLoader(config operationsnats.Config, revision, credentialR
 
 var _ interface {
 	Inspect(context.Context, string) (handlers.DependencyObservation, error)
+	Restart(context.Context, string) (handlers.DependencyObservation, error)
 } = dependencyOperationsInspector{}

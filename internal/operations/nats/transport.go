@@ -307,7 +307,7 @@ func (c *Client) handle(ctx context.Context, message jetstream.Msg, executor *op
 	_, err := executor.Execute(ctx, request)
 	close(progressDone)
 	if err != nil {
-		if errors.Is(err, operations.ErrInvalidEnvelope) || errors.Is(err, operations.ErrOperationConflict) || errors.Is(err, operations.ErrUnsupportedType) {
+		if errors.Is(err, operations.ErrInvalidEnvelope) || errors.Is(err, operations.ErrInvalidSignature) || errors.Is(err, operations.ErrOperationConflict) || errors.Is(err, operations.ErrUnsupportedType) {
 			_ = message.TermWithReason("operation_rejected")
 			return
 		}

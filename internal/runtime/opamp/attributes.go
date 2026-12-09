@@ -1,18 +1,10 @@
 package opampsupervisorconfig
 
 import (
-	"os"
 	"strings"
 )
 
 const (
-	// EnvAssetID identifies the simulated/managed asset node in Docker Edition.
-	EnvAssetID = "AR_IMMS_ASSET_ID"
-	// EnvRackID identifies the simulated/managed rack in Docker Edition.
-	EnvRackID = "AR_IMMS_RACK"
-	// EnvEdition identifies the agent distribution edition ("host" or "docker").
-	EnvEdition = "AR_IMMS_EDITION"
-
 	maxAttributes      = 64
 	maxAttrKeyLength   = 128
 	maxAttrValueLength = 256
@@ -42,20 +34,6 @@ func BuildAgentAttributes(osName, arch, hostname, env string, hostTags map[strin
 			continue
 		}
 		attrs[key] = val
-	}
-
-	// Docker/env fallbacks when not explicitly overridden via hostTags.
-	for envKey, tagName := range map[string]string{
-		EnvAssetID: "asset_id",
-		EnvRackID:  "rack",
-		EnvEdition: "edition",
-	} {
-		fullKey := "arimms.tag." + tagName
-		if _, exists := attrs[fullKey]; !exists {
-			if v := strings.TrimSpace(os.Getenv(envKey)); v != "" {
-				attrs[fullKey] = v
-			}
-		}
 	}
 
 	return attrs
