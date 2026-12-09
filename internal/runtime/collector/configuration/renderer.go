@@ -38,7 +38,7 @@ func loadLayer(layer Layer) (map[string]any, error) {
 
 // Render merges, validates, substitutes, and serializes configuration layers.
 func Render(input RenderInput) ([]byte, error) {
-	if len(input.Layers) == 0 {
+	if len(input.Layers) == 0 && len(input.InlineLayers) == 0 {
 		return nil, fmt.Errorf("render configuration: no layers supplied")
 	}
 	merged := map[string]any{}

@@ -9,13 +9,14 @@ import (
 	"os"
 	"strings"
 
+	fleetconfig "github.com/ar-imms/telemetry-agent/configs/fleet"
 	"github.com/ar-imms/telemetry-agent/internal/agentstate"
 	identity "github.com/ar-imms/telemetry-agent/internal/identity/host"
 	config "github.com/ar-imms/telemetry-agent/internal/runtime/collector/configuration"
 	dependencydomain "github.com/ar-imms/telemetry-agent/internal/runtime/dependencies/domain"
 	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
 	agentinstallation "github.com/ar-imms/telemetry-agent/internal/runtime/service"
-	agentservice "github.com/ar-imms/telemetry-agent/internal/runtime/service"
+	"gopkg.in/yaml.v3"
 )
 
 func runInstall(
@@ -53,6 +54,9 @@ func runInstall(
 	opampServerURL := flags.String("opamp-server-url", "", "Supervisor endpoint; required for new installs unless legacy runtime is explicitly selected")
 	opampCredentialSource := flags.String("opamp-credential-source", "", "credential issuer for a remote Supervisor endpoint: core or fleet")
 	disableSupervisor := flags.Bool("disable-opamp-supervisor", false, "explicitly select the legacy Agent Collector runtime for a new install or rollback")
+	envName := flags.String("env", strings.TrimSpace(os.Getenv("AR_IMMS_ENV")), "deployment environment name for Fleet policy matching")
+	var hostTagFlags stringSliceFlag
+	flags.Var(&hostTagFlags, "host-tag", "host tag key=value for Fleet policy matching (repeatable)")
 	validationEndpoint := flags.String(
 		"validation-endpoint",
 		defaultValidationEndpoint,
@@ -76,8 +80,12 @@ func runInstall(
 			"install does not accept positional arguments",
 		)
 	}
-	if strings.TrimSpace(*configRoot) == "" {
-		return usageError(stderr, flags, "--config-root is required")
+	if *disableSupervisor && strings.TrimSpace(*configRoot) == "" {
+		return usageError(stderr, flags, "--config-root is required when --disable-opamp-supervisor is set")
+	}
+	hostTags, err := parseHostTags(hostTagFlags)
+	if err != nil {
+		return usageError(stderr, flags, err.Error())
 	}
 	if strings.TrimSpace(*gatewayEndpoint) == "" {
 		return usageError(
@@ -175,11 +183,23 @@ func runInstall(
 		return 1
 	}
 
-	layers, err := configurationLayers(*configRoot, platform.OS)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
+	var layers []config.Layer
+	var inlineLayers []config.InlineLayer
+	if strings.TrimSpace(*configRoot) != "" {
+		layers, err = configurationLayers(*configRoot, platform.OS)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
 
-		return 1
+			return 1
+		}
+		inlineLayers = []config.InlineLayer{receiverLayer}
+	} else {
+		var fallbackDoc map[string]any
+		if unmarshalErr := yaml.Unmarshal(fleetconfig.FallbackYAML, &fallbackDoc); unmarshalErr != nil {
+			fmt.Fprintf(stderr, "parse embedded minimal fallback configuration: %v\n", unmarshalErr)
+			return 1
+		}
+		inlineLayers = []config.InlineLayer{{Name: "fleet-minimal-fallback", Document: fallbackDoc}}
 	}
 
 	currentExecutable := deps.currentExecutable
@@ -212,13 +232,13 @@ func runInstall(
 		OpAMPServerURL:    *opampServerURL,
 		CredentialSource:  opampdomain.CredentialSource(*opampCredentialSource),
 		DisableSupervisor: *disableSupervisor,
+		Environment:       strings.TrimSpace(*envName),
+		HostTags:          hostTags,
 		HealthEndpoint:    defaultHealthEndpoint,
 		ConfigInput: config.RenderInput{
-			Platform: platform,
-			Layers:   layers,
-			InlineLayers: []config.InlineLayer{
-				receiverLayer,
-			},
+			Platform:     platform,
+			Layers:       layers,
+			InlineLayers: inlineLayers,
 		},
 		ValidationEnvironment: []string{
 			"OTEL_GATEWAY_ENDPOINT=" + *validationEndpoint,
@@ -259,7 +279,7 @@ func runUninstall(
 
 	statePath := flags.String(
 		"state-path",
-		agentservice.DefaultStatePath(),
+		agentinstallation.DefaultStatePath(),
 		"Agent lifecycle state path",
 	)
 	timeout := flags.Duration(
@@ -311,4 +331,35 @@ func runUninstall(
 	fmt.Fprintln(stdout, "Agent uninstall complete")
 
 	return 0
+}
+
+type stringSliceFlag []string
+
+func (s *stringSliceFlag) String() string {
+	return strings.Join(*s, ",")
+}
+
+func (s *stringSliceFlag) Set(value string) error {
+	if len(*s) > 0 && value == s.String() {
+		return nil
+	}
+	*s = append(*s, value)
+	return nil
+}
+
+func parseHostTags(entries []string) (map[string]string, error) {
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	tags := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		k, v, ok := strings.Cut(entry, "=")
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		if !ok || k == "" || v == "" {
+			return nil, fmt.Errorf("--host-tag %q must be in key=value format", entry)
+		}
+		tags[k] = v
+	}
+	return tags, nil
 }

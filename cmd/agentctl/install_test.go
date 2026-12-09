@@ -187,3 +187,53 @@ func TestRunInstallRejectsConflictingSupervisorOwnershipOptions(t *testing.T) {
 		t.Fatal("conflicting ownership options reached the installer")
 	}
 }
+
+func TestRunInstallFleetMinimalConfigAndAttributes(t *testing.T) {
+	platform := identity.PlatformInfo{OS: "linux", Architecture: "amd64"}
+	layout := agentinstallation.Layout{
+		Platform: "linux", StatePath: filepath.Join(t.TempDir(), "state.db"),
+		ServiceName: agentinstallation.DefaultAgentServiceName,
+	}
+	var installedOptions agentinstallation.Options
+	deps := dependencies{
+		collectPlatform:         func() (identity.PlatformInfo, error) { return platform, nil },
+		agentInstallationLayout: func(identity.PlatformInfo) (agentinstallation.Layout, error) { return layout, nil },
+		currentExecutable:       func() (string, error) { return "/tmp/agentctl", nil },
+		installAgent: func(_ context.Context, options agentinstallation.Options) (agentinstallation.Layout, error) {
+			installedOptions = options
+			return layout, nil
+		},
+	}
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{
+		"install",
+		"--opamp-server-url", "wss://fleet.example.test/v1/opamp",
+		"--opamp-credential-source", "fleet",
+		"--env", "prod",
+		"--host-tag", "asset_id=node-01",
+		"--host-tag", "rack=rack-a",
+	}, &stdout, &stderr, deps)
+	if code != 0 {
+		t.Fatalf("install without --config-root exit=%d stderr=%q", code, stderr.String())
+	}
+	if installedOptions.Environment != "prod" {
+		t.Fatalf("Environment = %q, want prod", installedOptions.Environment)
+	}
+	if installedOptions.HostTags["asset_id"] != "node-01" || installedOptions.HostTags["rack"] != "rack-a" {
+		t.Fatalf("HostTags = %#v, want asset_id=node-01 rack=rack-a", installedOptions.HostTags)
+	}
+	if len(installedOptions.ConfigInput.Layers) != 0 || len(installedOptions.ConfigInput.InlineLayers) == 0 {
+		t.Fatalf("expected embedded inline fallback layer when --config-root is omitted, got %#v", installedOptions.ConfigInput)
+	}
+}
+
+func TestRunInstallLegacyRequiresConfigRoot(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{
+		"install",
+		"--disable-opamp-supervisor",
+	}, &stdout, &stderr, dependencies{})
+	if code != 2 || !strings.Contains(stderr.String(), "--config-root is required") {
+		t.Fatalf("expected --config-root usage error when supervisor disabled, got exit=%d stderr=%q", code, stderr.String())
+	}
+}

@@ -1,0 +1,13 @@
+# Minimal local config merged with $REMOTE_CONFIG by opampsupervisor.
+# Intentionally defines NO receivers, exporters, or service.pipelines so
+# Fleet $REMOTE_CONFIG is the sole authority for telemetry pipelines.
+extensions:
+  health_check:
+    endpoint: 127.0.0.1:13133
+  bearertokenauth/otlp:
+    filename: '${env:AR_IMMS_OTLP_TOKEN_FILE}'
+    retry_on_failure:
+      enabled: false
+
+service:
+  extensions: [health_check]

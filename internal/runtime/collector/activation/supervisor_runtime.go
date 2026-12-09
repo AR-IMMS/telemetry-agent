@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	enrollment "github.com/ar-imms/telemetry-agent/internal/identity/enrollment/application"
 	fleetenrollment "github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/application"
 	fleetdomain "github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/domain"
+	hostidentity "github.com/ar-imms/telemetry-agent/internal/identity/host"
 	"github.com/ar-imms/telemetry-agent/internal/runtime/collector/supervisor"
 	opampsupervisorconfig "github.com/ar-imms/telemetry-agent/internal/runtime/opamp"
 	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
@@ -62,14 +65,25 @@ func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReferenc
 			return err
 		}
 	}
+	localConfigPath := collector.ConfigPath
+	fallbackConfigPath := collector.ConfigPath
+	if managed.CredentialSource == opampdomain.CredentialSourceFleet {
+		var minErr error
+		localConfigPath, fallbackConfigPath, minErr = opampsupervisorconfig.EnsureMinimalConfigs(managed.StateDirectory)
+		if minErr != nil {
+			return fmt.Errorf("materialize minimal Collector configs for Fleet Supervisor: %w", minErr)
+		}
+	}
+	attrs := buildSupervisorAgentAttributes(managed)
 	configBytes, err := opampsupervisorconfig.Render(opampsupervisorconfig.Config{
 		ServerEndpoint: managed.OpAMPServerURL,
 		ServerCAFile:   managed.ServerCAFile,
 		TokenFile:      tokenPath,
 		CollectorPath:  collector.BinaryPath,
-		LocalConfig:    collector.ConfigPath,
-		FallbackConfig: collector.ConfigPath,
+		LocalConfig:    localConfigPath,
+		FallbackConfig: fallbackConfigPath,
 		StateDirectory: managed.StateDirectory,
+		Attributes:     attrs,
 	})
 	if err != nil {
 		return fmt.Errorf("render protected OpAMP Supervisor configuration: %w", err)
@@ -315,4 +329,19 @@ func waitForManagedCollectorReadiness(ctx context.Context, endpoint, body string
 
 func samePath(left, right string) bool {
 	return strings.EqualFold(strings.TrimSpace(left), strings.TrimSpace(right))
+}
+
+func buildSupervisorAgentAttributes(managed opampdomain.SupervisorContext) map[string]string {
+	osName := runtime.GOOS
+	arch := runtime.GOARCH
+	hostname, _ := os.Hostname()
+	if info, err := hostidentity.CollectPlatformInfo(); err == nil {
+		if strings.TrimSpace(info.OS) != "" {
+			osName = info.OS
+		}
+		if strings.TrimSpace(info.Hostname) != "" {
+			hostname = info.Hostname
+		}
+	}
+	return opampsupervisorconfig.BuildAgentAttributes(osName, arch, hostname, managed.Environment, managed.HostTags)
 }

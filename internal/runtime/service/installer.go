@@ -40,6 +40,8 @@ type Options struct {
 	CredentialSource opampdomain.CredentialSource
 	// DisableSupervisor explicitly selects the legacy Agent Collector runtime.
 	DisableSupervisor     bool
+	Environment           string
+	HostTags              map[string]string
 	ConfigInput           config.RenderInput
 	ValidationEnvironment []string
 	ValidationTimeout     time.Duration
@@ -133,7 +135,7 @@ func (i Installer) Install(
 	if strings.TrimSpace(options.SourceBinaryPath) == "" {
 		return Layout{}, fmt.Errorf("Agent source binary path is required")
 	}
-	if strings.TrimSpace(options.ConfigRoot) == "" {
+	if options.DisableSupervisor && strings.TrimSpace(options.ConfigRoot) == "" {
 		return Layout{}, fmt.Errorf("Collector configuration root is required")
 	}
 	if strings.TrimSpace(options.GatewayEndpoint) == "" {
@@ -339,9 +341,13 @@ func (i Installer) Install(
 			OTLPCAFile:      otlpCAFile,
 		}
 		state.Supervisor = opampdomain.SupervisorContext{
-			BinaryPath: supervisorBinaryPath, ConfigurationPath: layout.SupervisorConfigurationPath,
-			StateDirectory: layout.SupervisorStateDirectory, OpAMPServerURL: opampServerURL,
+			BinaryPath:       supervisorBinaryPath,
+			ConfigurationPath: layout.SupervisorConfigurationPath,
+			StateDirectory:   layout.SupervisorStateDirectory,
+			OpAMPServerURL:   opampServerURL,
 			CredentialSource: credentialSource,
+			Environment:      strings.TrimSpace(options.Environment),
+			HostTags:         options.HostTags,
 			Enabled:          enabled,
 		}
 

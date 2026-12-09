@@ -1,0 +1,18 @@
+# Startup fallback config used by opampsupervisor only when no cached or
+# remote configuration is available yet. Keeps health_check ready on 127.0.0.1:13133.
+extensions:
+  health_check:
+    endpoint: 127.0.0.1:13133
+
+receivers:
+  nop:
+
+exporters:
+  nop:
+
+service:
+  extensions: [health_check]
+  pipelines:
+    metrics:
+      receivers: [nop]
+      exporters: [nop]
