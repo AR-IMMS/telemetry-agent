@@ -50,7 +50,6 @@ type capabilityConfig struct {
 	ReportsAvailableComponents bool `yaml:"reports_available_components"`
 	ReportsEffectiveConfig     bool `yaml:"reports_effective_config"`
 	ReportsHealth              bool `yaml:"reports_health"`
-	ReportsRemoteConfig        bool `yaml:"reports_remote_config"`
 }
 
 type agentDescriptionConfig struct {
@@ -99,7 +98,6 @@ func Render(config Config) ([]byte, error) {
 			ReportsAvailableComponents: true,
 			ReportsEffectiveConfig:     true,
 			ReportsHealth:              true,
-			ReportsRemoteConfig:        true,
 		},
 		Agent: agentConfig{
 			Executable:                  config.CollectorPath,
