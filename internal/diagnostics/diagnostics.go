@@ -26,6 +26,7 @@ type Config struct {
 	HostTags             map[string]string
 	FleetEndpoint        string
 	CertFile             string
+	ServerCAFile         string
 	GatewayEndpoint      string
 	SupervisorEnabled    bool
 	SupervisorBinaryPath string
@@ -80,6 +81,7 @@ type Report struct {
 	HostTags    map[string]string `json:"host_tags,omitempty"`
 	Fleet       ProbeResult       `json:"fleet"`
 	Certificate CertStatus        `json:"certificate"`
+	ServerCA    *CertStatus       `json:"server_ca,omitempty"`
 	Gateway     ProbeResult       `json:"gateway"`
 	Supervisor  RuntimeStatus     `json:"supervisor"`
 	Collector   RuntimeStatus     `json:"collector"`
@@ -115,6 +117,10 @@ func Run(ctx context.Context, cfg Config) Report {
 			NATSConfigured:    cfg.NATSConfigured,
 			SignatureEnforced: cfg.SignatureEnforced,
 		},
+	}
+	if strings.TrimSpace(cfg.ServerCAFile) != "" {
+		caStatus := InspectPEMCertificate(cfg.ServerCAFile, now)
+		report.ServerCA = &caStatus
 	}
 	if !cfg.NATSConfigured {
 		report.Operations.Detail = "NATS operations channel disabled; OpAMP Fleet channel active"

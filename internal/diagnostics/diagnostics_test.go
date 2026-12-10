@@ -77,6 +77,23 @@ func TestInspectPEMCertificateDetectsExpiredCert(t *testing.T) {
 	}
 }
 
+func TestRunDiagnosticsSeparatesServerCAFromClientCertificate(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	caPath := writeSelfSignedPEM(t, now.Add(-time.Hour), now.Add(30*24*time.Hour))
+
+	report := Run(context.Background(), Config{
+		ServerCAFile: caPath,
+		Now:          func() time.Time { return now },
+	})
+
+	if report.Certificate.Present {
+		t.Fatalf("expected client Certificate.Present=false when CertFile is empty, got %+v", report.Certificate)
+	}
+	if report.ServerCA == nil || !report.ServerCA.Present || report.ServerCA.Expired {
+		t.Fatalf("expected valid ServerCA status, got %+v", report.ServerCA)
+	}
+}
+
 func writeSelfSignedPEM(t *testing.T, notBefore, notAfter time.Time) string {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

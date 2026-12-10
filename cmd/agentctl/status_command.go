@@ -164,7 +164,8 @@ func collectSelfDiagnostics(ctx context.Context, statePath, healthEndpoint strin
 	}
 	if st, err := newAgentStateStore(statePath).Load(); err == nil {
 		cfg.FleetEndpoint = st.Supervisor.OpAMPServerURL
-		cfg.CertFile = st.Supervisor.ServerCAFile
+		cfg.CertFile = st.Supervisor.ClientCertFile
+		cfg.ServerCAFile = st.Supervisor.ServerCAFile
 		cfg.Environment = st.Supervisor.Environment
 		cfg.HostTags = st.Supervisor.HostTags
 		cfg.SupervisorEnabled = st.Supervisor.Enabled
