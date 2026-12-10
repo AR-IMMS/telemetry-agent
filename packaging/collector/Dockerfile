@@ -14,10 +14,15 @@ RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \
 RUN ./_build/ar-imms-otelcol --version | grep -F 'version 0.1.0' \
     && ./_build/ar-imms-otelcol components \
     && ./_build/ar-imms-otelcol validate --config=smoke.yaml
+RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \
+    --mount=type=cache,target=/root/.cache/go-build,sharing=locked \
+    GOOS=windows GOARCH=amd64 GOMAXPROCS=2 GOFLAGS=-p=2 builder --config=builder-config.yaml
 RUN mkdir -p /out \
     && tar -C _build -czf /out/ar-imms-otelcol_0.1.0_linux_amd64.tar.gz ar-imms-otelcol \
+    && tar -C _build -czf /out/ar-imms-otelcol_0.1.0_windows_amd64.tar.gz ar-imms-otelcol.exe \
     && cd /out \
-    && sha256sum ar-imms-otelcol_0.1.0_linux_amd64.tar.gz > ar-imms-otelcol_0.1.0_linux_amd64.tar.gz.sha256
+    && sha256sum ar-imms-otelcol_0.1.0_linux_amd64.tar.gz > ar-imms-otelcol_0.1.0_linux_amd64.tar.gz.sha256 \
+    && sha256sum ar-imms-otelcol_0.1.0_windows_amd64.tar.gz > ar-imms-otelcol_0.1.0_windows_amd64.tar.gz.sha256
 
 FROM scratch AS artifact
 COPY --from=builder /out/ /

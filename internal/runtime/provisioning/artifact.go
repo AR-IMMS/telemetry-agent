@@ -27,33 +27,12 @@ func SelectArtifact(platform identity.PlatformInfo) (Artifact, error) {
 		)
 	}
 
-	baseURL := fmt.Sprintf(
-		"https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v%s/",
-		collectorVersion,
-	)
-
 	switch osName {
 	case "linux":
 		return selectLinuxCollector()
 
 	case "windows":
-		archiveName := fmt.Sprintf(
-			"otelcol-contrib_%s_windows_amd64.tar.gz",
-			collectorVersion,
-		)
-
-		return Artifact{
-			Version:          collectorVersion,
-			OS:               "windows",
-			Architecture:     "amd64",
-			URL:              baseURL + archiveName,
-			ArchiveName:      archiveName,
-			ArchiveFormat:    "tar.gz",
-			ArchiveSHA256:    "d8de67cf9dc3ffe928610d52b192cb029365bb42dc79a23e0586c040c83293cf",
-			ArchiveSizeBytes: 101587627,
-			BinaryPath:       "otelcol-contrib.exe",
-			BinaryName:       "otelcol-contrib.exe",
-		}, nil
+		return selectWindowsCollector()
 
 	default:
 		return Artifact{}, fmt.Errorf(

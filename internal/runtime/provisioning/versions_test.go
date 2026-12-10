@@ -12,6 +12,25 @@ import (
 	"github.com/ar-imms/telemetry-agent/internal/identity/host"
 )
 
+func TestSelectArtifactWindowsUsesPinnedCustomCollector(t *testing.T) {
+	artifact, err := SelectArtifact(identity.PlatformInfo{OS: "windows", Architecture: "amd64"})
+	if err != nil {
+		t.Fatalf("SelectArtifact(windows/amd64) error = %v", err)
+	}
+	if artifact.Version != "0.1.0" {
+		t.Fatalf("Version = %q, want 0.1.0", artifact.Version)
+	}
+	if artifact.BinaryName != "ar-imms-otelcol.exe" || artifact.BinaryPath != "ar-imms-otelcol.exe" {
+		t.Fatalf("BinaryName/Path = %q/%q, want ar-imms-otelcol.exe", artifact.BinaryName, artifact.BinaryPath)
+	}
+	if artifact.ArchiveFormat != "tar.gz" {
+		t.Fatalf("ArchiveFormat = %q, want tar.gz", artifact.ArchiveFormat)
+	}
+	if err := validateExpectedSHA256(artifact.ArchiveSHA256); err != nil {
+		t.Fatalf("ArchiveSHA256 invalid: %v", err)
+	}
+}
+
 func TestInspectInstalledRuntimeVersionsRequiresVerifiedPinnedBinaries(t *testing.T) {
 	platform := identity.PlatformInfo{OS: runtime.GOOS, Architecture: runtime.GOARCH}
 	collector, err := SelectArtifact(platform)

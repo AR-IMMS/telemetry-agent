@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/ar-imms/telemetry-agent/internal/agentstate"
@@ -85,7 +86,7 @@ func TestAgentEnvironmentEvidenceIncludesVerifiedCollectorVersion(t *testing.T) 
 		t.Fatal(err)
 	}
 	installDir := filepath.Join(t.TempDir(), "collector")
-	versionDir := filepath.Join(installDir, "versions", fmt.Sprintf("otelcol-contrib-%s-%s-%s", artifact.Version, artifact.OS, artifact.Architecture))
+	versionDir := filepath.Join(installDir, "versions", fmt.Sprintf("%s-%s-%s-%s", strings.TrimSuffix(artifact.BinaryName, ".exe"), artifact.Version, artifact.OS, artifact.Architecture))
 	if err := os.MkdirAll(versionDir, 0o700); err != nil {
 		t.Fatal(err)
 	}

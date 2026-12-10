@@ -107,7 +107,7 @@ func nativeServiceE2EStopped(serviceName string) (bool, error) {
 }
 
 func nativeServiceE2EProcessCounts(_ Layout) (int, int, error) {
-	collector, err := tasklistProcessCount("otelcol-contrib.exe")
+	collector, err := tasklistProcessCount("ar-imms-otelcol.exe")
 	if err != nil {
 		return 0, 0, err
 	}

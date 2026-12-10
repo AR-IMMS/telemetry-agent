@@ -6,8 +6,6 @@ import (
 )
 
 const (
-	collectorVersion = "0.160.0"
-
 	maxArtifactBytes       int64 = 256 << 20
 	maxExpandedArchiveSize int64 = 512 << 20
 )
