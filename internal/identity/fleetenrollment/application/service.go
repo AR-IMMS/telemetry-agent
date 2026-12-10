@@ -96,7 +96,7 @@ func (s Service) start(ctx context.Context, originRaw, agentID, invitationToken 
 			return domain.Result{}, ErrAttemptExists
 		}
 		if existing.AgentID != agentID || existing.Origin != origin.String() {
-			return domain.Result{}, fmt.Errorf("Fleet re-enrollment must use the existing installation identity and Fleet origin")
+			return domain.Result{}, fmt.Errorf("fleet re-enrollment must use the existing installation identity and Fleet origin")
 		}
 		previous = &existing
 	} else if !errors.Is(err, ErrNoAttempt) {
@@ -216,7 +216,7 @@ func (s Service) exchangeOrRecover(ctx context.Context, attempt domain.Attempt) 
 	}
 	if response.OTLPCredential != nil {
 		if attempt.OTLPCredentialRef == "" {
-			return domain.Result{}, fmt.Errorf("Fleet OTLP credential reference is unavailable")
+			return domain.Result{}, fmt.Errorf("fleet OTLP credential reference is unavailable")
 		}
 		if err := s.Credentials.Put(attempt.OTLPCredentialRef, response.OTLPCredential.Token); err != nil {
 			return domain.Result{}, fmt.Errorf("store Fleet OTLP credential securely")

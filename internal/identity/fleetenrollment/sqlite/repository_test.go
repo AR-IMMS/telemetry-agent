@@ -128,7 +128,7 @@ func TestAttemptHistoryMigrationPreservesTheRegisteredLegacyAttempt(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer check.Close()
+	defer func() { _ = check.Close() }()
 	var oldCount, historyCount int
 	if err := check.QueryRow(`SELECT COUNT(*) FROM fleet_enrollment_attempt`).Scan(&oldCount); err != nil {
 		t.Fatal(err)
