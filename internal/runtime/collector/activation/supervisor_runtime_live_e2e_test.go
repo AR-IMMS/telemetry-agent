@@ -17,10 +17,11 @@ import (
 	"testing"
 	"time"
 
+	credentialstore "github.com/ar-imms/telemetry-agent/internal/identity/credentials"
+	fleetdomain "github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/domain"
 	"github.com/ar-imms/telemetry-agent/internal/identity/host"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/provisioning"
 	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
-	"github.com/ar-imms/telemetry-agent/internal/testsupport/sqlitefixture"
+	"github.com/ar-imms/telemetry-agent/internal/runtime/provisioning"
 )
 
 func TestManagedSupervisorRuntimeDeliversOTLP(t *testing.T) {
@@ -112,10 +113,19 @@ service:
 		HealthEndpoint:  healthEndpoint,
 		GatewayEndpoint: sinkEndpoint,
 	}
+	const credRef = "fleet/e2e/opamp-credential"
+	if err := credentialstore.New(statePath).Put(credRef, "e2e-opamp-token"); err != nil {
+		t.Fatalf("seed protected Supervisor credential: %v", err)
+	}
+	fleetRepo := supervisorFleetAttemptRepository{attempt: fleetdomain.Attempt{
+		Status:        fleetdomain.AttemptRegistered,
+		CredentialRef: credRef,
+		Result:        &fleetdomain.Result{OpAMPEndpoint: managed.OpAMPServerURL},
+	}}
 	runContext, stopRuntime := context.WithCancel(ctx)
 	runtimeDone := make(chan error, 1)
 	go func() {
-		runtimeDone <- runManagedSupervisor(runContext, statePath, managed, options, sqlitefixture.NewFleetEnrollmentStore(statePath))
+		runtimeDone <- runManagedSupervisor(runContext, statePath, managed, options, fleetRepo)
 	}()
 	waitForSupervisorRuntimeReadiness(t, ctx, runtimeDone, healthEndpoint)
 	waitForSupervisorSinkTelemetry(t, ctx, runtimeDone, sink)

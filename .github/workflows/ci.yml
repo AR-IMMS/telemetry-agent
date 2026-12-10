@@ -47,7 +47,7 @@ jobs:
             $tar = 'tar.exe'
             $url = "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v$version/$archive"
           } else {
-            $pin = Get-Content -Raw internal/runtime/bootstrap/linux_collector_release.json | ConvertFrom-Json
+            $pin = Get-Content -Raw internal/runtime/provisioning/linux_collector_release.json | ConvertFrom-Json
             $version = $pin.version
             $archive = "ar-imms-otelcol_${version}_linux_amd64.tar.gz"
             $expected = $pin.archive_sha256
