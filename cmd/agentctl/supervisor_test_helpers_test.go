@@ -44,7 +44,7 @@ func startTemplateOTLPSink(t *testing.T, ctx context.Context, collectorBinary, d
 	t.Helper()
 	addr := reservePR07ATCPAddress(t)
 	cfgPath := filepath.Join(dir, "sink.yaml")
-	cfg := fmt.Sprintf("receivers:\n  otlp:\n    protocols:\n      grpc:\n        endpoint: %s\nexporters:\n  debug:\n    verbosity: detailed\nservice:\n  pipelines:\n    metrics:\n      receivers: [otlp]\n      exporters: [debug]\n", addr)
+	cfg := fmt.Sprintf("receivers:\n  otlp:\n    protocols:\n      grpc:\n        endpoint: %s\nexporters:\n  debug:\n    verbosity: detailed\nservice:\n  telemetry:\n    metrics:\n      level: none\n  pipelines:\n    metrics:\n      receivers: [otlp]\n      exporters: [debug]\n", addr)
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatalf("write sink config: %v", err)
 	}
@@ -301,6 +301,9 @@ exporters:
     tls:
       insecure: true
 service:
+  telemetry:
+    metrics:
+      level: none
   pipelines:
     metrics:
       receivers: [hostmetrics]
