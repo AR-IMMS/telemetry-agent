@@ -25,7 +25,7 @@ func NewCommand(
 			setExitCode(dispatch(command.Context(), append([]string{"dependency"}, args...), command.OutOrStdout(), command.ErrOrStderr()))
 		},
 	}
-	for _, operation := range []string{"list", "install", "status", "pending", "configure", "disable", "uninstall"} {
+	for _, operation := range []string{"list", "install", "status", "pending", "disable", "uninstall"} {
 		legacyOperation := operation
 		group.AddCommand(&cobra.Command{
 			Use:                legacyOperation,
