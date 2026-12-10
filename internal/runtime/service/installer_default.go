@@ -4,14 +4,13 @@ import (
 	"context"
 
 	"github.com/ar-imms/telemetry-agent/internal/agentstate"
-	"github.com/ar-imms/telemetry-agent/internal/identity/host"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/bootstrap"
+	identity "github.com/ar-imms/telemetry-agent/internal/identity/host"
+	"github.com/ar-imms/telemetry-agent/internal/runtime/provisioning"
 )
 
 // NewInstaller wires the production effects for a packaged Agent installation.
 func NewInstaller(
-	downloader bootstrap.Downloader,
-	runner bootstrap.CommandRunner,
+	downloader provisioning.Downloader,
 	stateStoreFactory func(string) agentstate.Repository,
 ) Installer {
 	var newStateStore func(string) stateStore
@@ -21,18 +20,15 @@ func NewInstaller(
 	return Installer{
 		layoutFor:       DefaultLayout,
 		copyAgentBinary: CopyAgentBinary,
-		bootstrap: func(
-			ctx context.Context,
-			options bootstrap.Options,
-		) (bootstrap.Result, error) {
-			return bootstrap.Run(ctx, options, downloader, runner)
+		installCollector: func(ctx context.Context, installDir string, platform identity.PlatformInfo) (string, error) {
+			return provisioning.InstallCollectorBinary(ctx, installDir, platform, downloader)
 		},
 		installSupervisor: func(ctx context.Context, installDir string, platform identity.PlatformInfo) (string, error) {
-			artifact, err := bootstrap.SelectSupervisorArtifact(platform)
+			artifact, err := provisioning.SelectSupervisorArtifact(platform)
 			if err != nil {
 				return "", err
 			}
-			result, err := bootstrap.InstallSupervisorBinary(ctx, installDir, artifact, downloader)
+			result, err := provisioning.InstallSupervisorBinary(ctx, installDir, artifact, downloader)
 			if err != nil {
 				return "", err
 			}

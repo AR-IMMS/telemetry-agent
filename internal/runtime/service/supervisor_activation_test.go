@@ -1,36 +1,30 @@
 package agentinstallation
 
 import (
-	servicedomain "github.com/ar-imms/telemetry-agent/internal/runtime/service/domain"
 	"testing"
 
 	"github.com/ar-imms/telemetry-agent/internal/agentstate"
 	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
+	servicedomain "github.com/ar-imms/telemetry-agent/internal/runtime/service/domain"
 )
 
-func TestSupervisorActivationDefaultsNewInstallsToSupervisor(t *testing.T) {
+func TestSupervisorEndpointResolutionForInstall(t *testing.T) {
 	endpoint := "wss://opamp.example.test/v1/opamp"
-	if _, enabled, err := supervisorActivationForInstall("", agentstate.State{}, false); err == nil || enabled {
-		t.Fatalf("fresh install without endpoint = enabled %t, error %v; want required endpoint", enabled, err)
+	if _, err := supervisorEndpointForInstall("", agentstate.State{}); err == nil {
+		t.Fatal("fresh install without endpoint succeeded, want required endpoint error")
 	}
-	if gotURL, enabled, err := supervisorActivationForInstall(endpoint, agentstate.State{}, false); gotURL != endpoint || !enabled || err != nil {
-		t.Fatalf("fresh default install = (%q, %t), error %v; want Supervisor enabled", gotURL, enabled, err)
+	if gotURL, err := supervisorEndpointForInstall(endpoint, agentstate.State{}); err != nil || gotURL != endpoint {
+		t.Fatalf("fresh install = (%q, %v), want (%q, nil)", gotURL, err, endpoint)
 	}
-	managed := agentstate.State{Installation: &servicedomain.AgentInstallation{}, Supervisor: opampdomain.SupervisorContext{OpAMPServerURL: endpoint, Enabled: true}}
-	if gotURL, enabled, err := supervisorActivationForInstall("", managed, false); gotURL != endpoint || !enabled || err != nil {
-		t.Fatalf("managed upgrade without endpoint = (%q, %t), error %v; want existing owner preserved", gotURL, enabled, err)
+	managed := agentstate.State{
+		Installation: &servicedomain.AgentInstallation{},
+		Supervisor:   opampdomain.SupervisorContext{OpAMPServerURL: endpoint, Enabled: true},
 	}
-	legacy := agentstate.State{Installation: &servicedomain.AgentInstallation{}}
-	if gotURL, enabled, err := supervisorActivationForInstall("", legacy, false); gotURL != "" || enabled || err != nil {
-		t.Fatalf("legacy upgrade without endpoint = (%q, %t), error %v; want legacy owner preserved", gotURL, enabled, err)
+	if gotURL, err := supervisorEndpointForInstall("", managed); err != nil || gotURL != endpoint {
+		t.Fatalf("managed upgrade without endpoint = (%q, %v), want preserved (%q, nil)", gotURL, err, endpoint)
 	}
-	if gotURL, enabled, err := supervisorActivationForInstall(endpoint, legacy, false); gotURL != endpoint || !enabled || err != nil {
-		t.Fatalf("explicit migration = (%q, %t), error %v; want Supervisor enabled", gotURL, enabled, err)
-	}
-	if gotURL, enabled, err := supervisorActivationForInstall("", managed, true); gotURL != "" || enabled || err != nil {
-		t.Fatalf("explicit rollback = (%q, %t), error %v; want legacy owner", gotURL, enabled, err)
-	}
-	if gotURL, enabled, err := supervisorActivationForInstall("", agentstate.State{}, true); gotURL != "" || enabled || err != nil {
-		t.Fatalf("explicit fresh legacy selection = (%q, %t), error %v; want legacy owner", gotURL, enabled, err)
+	newEndpoint := "wss://fleet2.example.test/v1/opamp"
+	if gotURL, err := supervisorEndpointForInstall(newEndpoint, managed); err != nil || gotURL != newEndpoint {
+		t.Fatalf("managed upgrade with explicit endpoint = (%q, %v), want (%q, nil)", gotURL, err, newEndpoint)
 	}
 }

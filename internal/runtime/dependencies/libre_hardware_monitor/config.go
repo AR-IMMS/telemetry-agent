@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 
-	config "github.com/ar-imms/telemetry-agent/internal/runtime/collector/configuration"
+	"github.com/ar-imms/telemetry-agent/internal/platform/atomicfs"
 )
 
 type configDocument struct {
@@ -76,7 +76,7 @@ func WriteConfig(options Options) error {
 		"LibreHardwareMonitor.config",
 	)
 
-	if err := config.WriteAtomic(configPath, rendered, 0o600); err != nil {
+	if err := atomicfs.WriteFile(configPath, rendered, 0o600); err != nil {
 		return fmt.Errorf(
 			"write Libre Hardware Monitor configuration: %w",
 			err,

@@ -1,0 +1,9 @@
+receivers:
+  nop:
+exporters:
+  nop:
+service:
+  pipelines:
+    metrics:
+      receivers: [nop]
+      exporters: [nop]

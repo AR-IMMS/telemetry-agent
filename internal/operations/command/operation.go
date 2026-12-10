@@ -20,6 +20,8 @@ const (
 	OperationContainerInspect OperationType = "container.inspect"
 	// OperationDependencyInspect returns status for one Agent-managed dependency.
 	OperationDependencyInspect OperationType = "dependency.inspect"
+	// OperationDependencyRestart safely restarts one registered Agent-managed dependency.
+	OperationDependencyRestart OperationType = "dependency.restart"
 	// OperationContainerRestart restarts one explicitly opted-in Docker container.
 	OperationContainerRestart OperationType = "container.restart"
 )
@@ -46,6 +48,7 @@ type Request struct {
 	AuthorizationRef string          `json:"authorization_ref"`
 	RequestedAt      string          `json:"requested_at"`
 	ExpiresAt        string          `json:"expires_at"`
+	Signature        string          `json:"signature,omitempty"`
 }
 
 // Target identifies a resource without display-name fallback.

@@ -13,11 +13,14 @@ import (
 type Config struct {
 	ServerEndpoint string
 	ServerCAFile   string
+	ClientCertFile string
+	ClientKeyFile  string
 	TokenFile      string
 	CollectorPath  string
 	LocalConfig    string
 	FallbackConfig string
 	StateDirectory string
+	Attributes     map[string]string
 }
 
 type supervisorConfig struct {
@@ -36,20 +39,30 @@ type serverConfig struct {
 }
 
 type serverTLSConfig struct {
-	CAFile string `yaml:"ca_file"`
+	CAFile   string `yaml:"ca_file,omitempty"`
+	CertFile string `yaml:"cert_file,omitempty"`
+	KeyFile  string `yaml:"key_file,omitempty"`
 }
 
 type capabilityConfig struct {
-	AcceptsRemoteConfig bool `yaml:"accepts_remote_config"`
-	ReportsRemoteConfig bool `yaml:"reports_remote_config"`
+	AcceptsRemoteConfig        bool `yaml:"accepts_remote_config"`
+	AcceptsRestartCommand      bool `yaml:"accepts_restart_command"`
+	ReportsAvailableComponents bool `yaml:"reports_available_components"`
+	ReportsEffectiveConfig     bool `yaml:"reports_effective_config"`
+	ReportsHealth              bool `yaml:"reports_health"`
+}
+
+type agentDescriptionConfig struct {
+	NonIdentifyingAttributes map[string]string `yaml:"non_identifying_attributes,omitempty"`
 }
 
 type agentConfig struct {
-	Executable                  string   `yaml:"executable"`
-	ConfigFiles                 []string `yaml:"config_files"`
-	StartupFallbackConfigs      []string `yaml:"startup_fallback_configs"`
-	AutomaticConfigRollback     bool     `yaml:"automatic_config_rollback"`
-	CollectorCrashLogSnippetKiB int      `yaml:"collector_crash_log_snippet_kib"`
+	Executable                  string                  `yaml:"executable"`
+	ConfigFiles                 []string                `yaml:"config_files"`
+	StartupFallbackConfigs      []string                `yaml:"startup_fallback_configs"`
+	AutomaticConfigRollback     bool                    `yaml:"automatic_config_rollback"`
+	CollectorCrashLogSnippetKiB int                     `yaml:"collector_crash_log_snippet_kib"`
+	Description                 *agentDescriptionConfig `yaml:"description,omitempty"`
 }
 
 type storageConfig struct {
@@ -80,8 +93,11 @@ func Render(config Config) ([]byte, error) {
 	result := supervisorConfig{
 		Server: serverConfig{Endpoint: config.ServerEndpoint},
 		Capabilities: capabilityConfig{
-			AcceptsRemoteConfig: true,
-			ReportsRemoteConfig: true,
+			AcceptsRemoteConfig:        true,
+			AcceptsRestartCommand:      true,
+			ReportsAvailableComponents: true,
+			ReportsEffectiveConfig:     true,
+			ReportsHealth:              true,
 		},
 		Agent: agentConfig{
 			Executable:                  config.CollectorPath,
@@ -93,8 +109,21 @@ func Render(config Config) ([]byte, error) {
 		Storage:   storageConfig{Directory: config.StateDirectory},
 		Telemetry: telemetryConfig{Logs: logConfig{Level: "info"}},
 	}
-	if config.ServerCAFile != "" {
-		result.Server.TLS = &serverTLSConfig{CAFile: config.ServerCAFile}
+	if len(config.Attributes) > 0 {
+		copied := make(map[string]string, len(config.Attributes))
+		for k, v := range config.Attributes {
+			copied[strings.TrimSpace(k)] = strings.TrimSpace(v)
+		}
+		result.Agent.Description = &agentDescriptionConfig{
+			NonIdentifyingAttributes: copied,
+		}
+	}
+	if config.ServerCAFile != "" || config.ClientCertFile != "" {
+		result.Server.TLS = &serverTLSConfig{
+			CAFile:   config.ServerCAFile,
+			CertFile: config.ClientCertFile,
+			KeyFile:  config.ClientKeyFile,
+		}
 	}
 	if config.TokenFile != "" {
 		result.Server.Auth = "bearertokenauth"
@@ -134,6 +163,26 @@ func validate(config Config) error {
 	}
 	if config.ServerCAFile != "" && (strings.TrimSpace(config.ServerCAFile) == "" || strings.ContainsAny(config.ServerCAFile, "\r\n\x00")) {
 		return fmt.Errorf("Supervisor server CA-file path is invalid")
+	}
+	if (config.ClientCertFile == "") != (config.ClientKeyFile == "") {
+		return fmt.Errorf("Supervisor client cert-file and key-file must both be provided")
+	}
+	if config.ClientCertFile != "" && (strings.TrimSpace(config.ClientCertFile) == "" || strings.ContainsAny(config.ClientCertFile, "\r\n\x00")) {
+		return fmt.Errorf("Supervisor client cert-file path is invalid")
+	}
+	if config.ClientKeyFile != "" && (strings.TrimSpace(config.ClientKeyFile) == "" || strings.ContainsAny(config.ClientKeyFile, "\r\n\x00")) {
+		return fmt.Errorf("Supervisor client key-file path is invalid")
+	}
+	if len(config.Attributes) > maxAttributes {
+		return fmt.Errorf("Supervisor agent attributes exceed limit of %d", maxAttributes)
+	}
+	for k, v := range config.Attributes {
+		tk := strings.TrimSpace(k)
+		tv := strings.TrimSpace(v)
+		if tk == "" || tv == "" || len(tk) > maxAttrKeyLength || len(tv) > maxAttrValueLength ||
+			strings.ContainsAny(tk, "\r\n\x00") || strings.ContainsAny(tv, "\r\n\x00") {
+			return fmt.Errorf("Supervisor agent attribute %q is invalid", k)
+		}
 	}
 	return nil
 }

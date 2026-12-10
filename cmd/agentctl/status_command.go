@@ -2,16 +2,21 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/ar-imms/telemetry-agent/internal/cli/tui"
+	"github.com/ar-imms/telemetry-agent/internal/diagnostics"
 	agenthealth "github.com/ar-imms/telemetry-agent/internal/health"
+	agentinstallation "github.com/ar-imms/telemetry-agent/internal/runtime/service"
 )
 
 func runStatus(
@@ -51,7 +56,7 @@ func runHealthReport(
 	flags.Usage = func() {
 		fmt.Fprintln(
 			stderr,
-			"usage: agentctl "+command+" [--endpoint <url>]",
+			"usage: agentctl "+command+" [--endpoint <url>] [--state-path <path>] [--json]",
 		)
 	}
 
@@ -59,6 +64,16 @@ func runHealthReport(
 		"endpoint",
 		defaultStatusEndpoint,
 		"local Agent status endpoint",
+	)
+	statePath := flags.String(
+		"state-path",
+		agentinstallation.DefaultStatePath(),
+		"Agent lifecycle state path",
+	)
+	jsonOutput := flags.Bool(
+		"json",
+		false,
+		"emit machine-readable JSON health and self-diagnostics",
 	)
 
 	if err := parseCompatibilityFlags(flags, args); err != nil {
@@ -89,6 +104,36 @@ func runHealthReport(
 	}
 
 	snapshot, err := fetchStatus(ctx, *endpoint)
+	if *jsonOutput || tui.IsInteractiveTTY(stdout) {
+		var livePtr *agenthealth.Snapshot
+		if err == nil {
+			livePtr = &snapshot
+		}
+		report := collectSelfDiagnostics(ctx, *statePath, *endpoint)
+		if *jsonOutput {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			if encErr := enc.Encode(struct {
+				Health      *agenthealth.Snapshot `json:"health,omitempty"`
+				HealthError string                `json:"health_error,omitempty"`
+				Diagnostics diagnostics.Report    `json:"diagnostics"`
+			}{
+				Health:      livePtr,
+				HealthError: safeHealthError(err),
+				Diagnostics: report,
+			}); encErr != nil {
+				fmt.Fprintf(stderr, "encode JSON status: %v\n", encErr)
+				return 1
+			}
+			return 0
+		}
+		if tuiErr := tui.ShowStatus(stdout, report, livePtr, detailed); tuiErr != nil {
+			fmt.Fprintf(stderr, "render TUI status: %v\n", tuiErr)
+			return 1
+		}
+		return 0
+	}
+
 	if err != nil {
 		fmt.Fprintf(stderr, "agentctl %s: status endpoint is unavailable (%s)\n", command, statusErrorCategory(err))
 
@@ -102,6 +147,37 @@ func runHealthReport(
 	}
 
 	return 0
+}
+
+func safeHealthError(err error) string {
+	if err == nil {
+		return ""
+	}
+	return statusErrorCategory(err)
+}
+
+func collectSelfDiagnostics(ctx context.Context, statePath, healthEndpoint string) diagnostics.Report {
+	cfg := diagnostics.Config{
+		CollectorHealthURL: healthEndpoint,
+		NATSConfigured:     strings.TrimSpace(os.Getenv(operationsURLEnv)) != "",
+		SignatureEnforced:  strings.TrimSpace(os.Getenv(operationsSignatureSecretRefEnv)) != "",
+	}
+	if st, err := newAgentStateStore(statePath).Load(); err == nil {
+		cfg.FleetEndpoint = st.Supervisor.OpAMPServerURL
+		cfg.CertFile = st.Supervisor.ClientCertFile
+		cfg.ServerCAFile = st.Supervisor.ServerCAFile
+		cfg.Environment = st.Supervisor.Environment
+		cfg.HostTags = st.Supervisor.HostTags
+		cfg.SupervisorEnabled = st.Supervisor.Enabled
+		cfg.SupervisorBinaryPath = st.Supervisor.BinaryPath
+		cfg.SupervisorConfigPath = st.Supervisor.ConfigurationPath
+		cfg.GatewayEndpoint = st.Collector.GatewayEndpoint
+		cfg.CollectorBinaryPath = st.Collector.BinaryPath
+		if st.Installation != nil {
+			cfg.AgentID = st.Installation.ServiceName
+		}
+	}
+	return diagnostics.Run(ctx, cfg)
 }
 
 func statusErrorCategory(err error) string {

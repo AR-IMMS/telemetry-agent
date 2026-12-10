@@ -5,7 +5,7 @@ import (
 	"path"
 	"strings"
 
-	config "github.com/ar-imms/telemetry-agent/internal/runtime/collector/configuration"
+	"github.com/ar-imms/telemetry-agent/internal/platform/atomicfs"
 )
 
 // Options controls the Agent-owned Node Exporter installation.
@@ -89,7 +89,7 @@ func WriteSystemdUnit(options Options) error {
 		return err
 	}
 
-	if err := config.WriteAtomic(
+	if err := atomicfs.WriteFile(
 		options.ServicePath,
 		rendered,
 		0o644,

@@ -2,20 +2,15 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
-	"github.com/ar-imms/telemetry-agent/internal/agentstate"
-	"github.com/ar-imms/telemetry-agent/internal/identity/host"
-	config "github.com/ar-imms/telemetry-agent/internal/runtime/collector/configuration"
-	dependencydomain "github.com/ar-imms/telemetry-agent/internal/runtime/dependencies/domain"
+	identity "github.com/ar-imms/telemetry-agent/internal/identity/host"
 	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/service"
-	agentservice "github.com/ar-imms/telemetry-agent/internal/runtime/service"
+	agentinstallation "github.com/ar-imms/telemetry-agent/internal/runtime/service"
 )
 
 func runInstall(
@@ -30,34 +25,26 @@ func runInstall(
 	flags.Usage = func() {
 		fmt.Fprintln(
 			stderr,
-			"usage: agentctl install --config-root <path> [--gateway-endpoint <host:port>] [--opamp-server-url <wss://host/path> --opamp-credential-source <core|fleet>] [--disable-opamp-supervisor] [--validation-endpoint <host:port>] [--timeout <duration>]",
+			"usage: agentctl install --opamp-server-url <wss://host/path> [--opamp-credential-source fleet] [--gateway-endpoint <host:port>] [--otlp-ca-file <path>] [--env <name>] [--host-tag key=value]",
 		)
-		_, _ = fmt.Fprintln(stderr, "remote OpAMP endpoints require an explicit --opamp-credential-source; existing installs preserve their persisted owner when the endpoint is omitted")
+		_, _ = fmt.Fprintln(stderr, "remote OpAMP endpoints require --opamp-credential-source=fleet; existing installs preserve their persisted endpoint when omitted")
 	}
 
-	configRoot := flags.String(
-		"config-root",
-		"",
-		"root directory containing configuration fragments",
-	)
 	gatewayEndpoint := flags.String(
 		"gateway-endpoint",
 		defaultGatewayEndpoint,
 		"runtime OpenTelemetry Gateway endpoint",
 	)
-	opampServerURL := flags.String("opamp-server-url", "", "Supervisor endpoint; required for new installs unless legacy runtime is explicitly selected")
-	opampCredentialSource := flags.String("opamp-credential-source", "", "credential issuer for a remote Supervisor endpoint: core or fleet")
-	disableSupervisor := flags.Bool("disable-opamp-supervisor", false, "explicitly select the legacy Agent Collector runtime for a new install or rollback")
-	validationEndpoint := flags.String(
-		"validation-endpoint",
-		defaultValidationEndpoint,
-		"endpoint supplied only to Collector validation",
+	otlpCAFile := flags.String(
+		"otlp-ca-file",
+		"",
+		"PEM CA file for OTLP Ingress TLS verification",
 	)
-	validationTimeout := flags.Duration(
-		"timeout",
-		defaultValidationTimeout,
-		"Collector validation timeout",
-	)
+	opampServerURL := flags.String("opamp-server-url", "", "Fleet OpAMP server endpoint; required for new installs")
+	opampCredentialSource := flags.String("opamp-credential-source", "", "credential issuer for a remote Supervisor endpoint: fleet")
+	envName := flags.String("env", strings.TrimSpace(os.Getenv("AR_IMMS_ENV")), "deployment environment name for Fleet policy matching")
+	var hostTagFlags stringSliceFlag
+	flags.Var(&hostTagFlags, "host-tag", "host tag key=value for Fleet policy matching (repeatable)")
 
 	if err := parseCompatibilityFlags(flags, args); err != nil {
 		flags.Usage()
@@ -71,8 +58,9 @@ func runInstall(
 			"install does not accept positional arguments",
 		)
 	}
-	if strings.TrimSpace(*configRoot) == "" {
-		return usageError(stderr, flags, "--config-root is required")
+	hostTags, err := parseHostTags(hostTagFlags)
+	if err != nil {
+		return usageError(stderr, flags, err.Error())
 	}
 	if strings.TrimSpace(*gatewayEndpoint) == "" {
 		return usageError(
@@ -81,33 +69,25 @@ func runInstall(
 			"--gateway-endpoint must not be empty",
 		)
 	}
-	if strings.TrimSpace(*validationEndpoint) == "" {
-		return usageError(
-			stderr,
-			flags,
-			"--validation-endpoint must not be empty",
-		)
-	}
 	if strings.TrimSpace(*opampServerURL) != "" {
 		if err := agentinstallation.ValidateOpAMPServerURL(*opampServerURL); err != nil {
 			return usageError(stderr, flags, err.Error())
 		}
 	}
-	if *opampCredentialSource != "" && *opampCredentialSource != string(opampdomain.CredentialSourceCore) && *opampCredentialSource != string(opampdomain.CredentialSourceFleet) {
-		return usageError(stderr, flags, "--opamp-credential-source must be core or fleet")
+	if *opampCredentialSource != "" && *opampCredentialSource != string(opampdomain.CredentialSourceFleet) {
+		return usageError(stderr, flags, "--opamp-credential-source must be fleet")
 	}
-	if *opampCredentialSource != "" && strings.TrimSpace(*opampServerURL) == "" {
-		return usageError(stderr, flags, "--opamp-credential-source requires --opamp-server-url")
-	}
-	if *disableSupervisor && strings.TrimSpace(*opampServerURL) != "" {
-		return usageError(stderr, flags, "--disable-opamp-supervisor cannot be combined with --opamp-server-url")
-	}
-	if *validationTimeout <= 0 {
-		return usageError(
-			stderr,
-			flags,
-			"--timeout must be greater than zero",
-		)
+	resolvedOpAMPURL := strings.TrimSpace(*opampServerURL)
+	if *opampCredentialSource == string(opampdomain.CredentialSourceFleet) && resolvedOpAMPURL == "" {
+		if attempt, loadErr := newAgentFleetEnrollmentStore(agentinstallation.DefaultStatePath()).LoadAttempt(); loadErr == nil && attempt.Result != nil {
+			resolvedOpAMPURL = strings.TrimSpace(attempt.Result.OpAMPEndpoint)
+		}
+		if resolvedOpAMPURL == "" {
+			return usageError(stderr, flags, "--opamp-credential-source requires --opamp-server-url (or prior agentctl enroll)")
+		}
+		if err := agentinstallation.ValidateOpAMPServerURL(resolvedOpAMPURL); err != nil {
+			return usageError(stderr, flags, err.Error())
+		}
 	}
 
 	collectPlatform := deps.collectPlatform
@@ -118,61 +98,6 @@ func runInstall(
 	platform, err := collectPlatform()
 	if err != nil {
 		fmt.Fprintf(stderr, "collect platform information: %v\n", err)
-
-		return 1
-	}
-
-	layoutFor := deps.agentInstallationLayout
-	if layoutFor == nil {
-		layoutFor = agentinstallation.DefaultLayout
-	}
-
-	layout, err := layoutFor(platform)
-	if err != nil {
-		fmt.Fprintf(stderr, "resolve Agent installation layout: %v\n", err)
-
-		return 1
-	}
-
-	stateStore := newAgentStateStore(layout.StatePath)
-	state, err := stateStore.Load()
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			fmt.Fprintf(stderr, "load Agent state: %v\n", err)
-
-			return 1
-		}
-
-		state = agentstate.State{
-			Dependencies: make(map[string]dependencydomain.DependencyState),
-		}
-	}
-
-	catalog, err := defaultDependencyCatalog()
-	if err != nil {
-		fmt.Fprintf(stderr, "build dependency catalog: %v\n", err)
-
-		return 1
-	}
-
-	receiverLayer, err := dependencyMetricsReceiverLayer(
-		catalog,
-		platform.OS,
-		state,
-	)
-	if err != nil {
-		fmt.Fprintf(
-			stderr,
-			"configure managed dependency receivers: %v\n",
-			err,
-		)
-
-		return 1
-	}
-
-	layers, err := configurationLayers(*configRoot, platform.OS)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
 
 		return 1
 	}
@@ -193,31 +118,20 @@ func runInstall(
 	if installAgent == nil {
 		installAgent = agentinstallation.NewInstaller(
 			deps.downloader,
-			deps.runner,
 			newAgentStateStore,
 		).Install
 	}
 
 	result, err := installAgent(ctx, agentinstallation.Options{
-		Platform:          platform,
-		SourceBinaryPath:  sourceBinaryPath,
-		ConfigRoot:        *configRoot,
-		GatewayEndpoint:   *gatewayEndpoint,
-		OpAMPServerURL:    *opampServerURL,
-		CredentialSource:  opampdomain.CredentialSource(*opampCredentialSource),
-		DisableSupervisor: *disableSupervisor,
-		HealthEndpoint:    defaultHealthEndpoint,
-		ConfigInput: config.RenderInput{
-			Platform: platform,
-			Layers:   layers,
-			InlineLayers: []config.InlineLayer{
-				receiverLayer,
-			},
-		},
-		ValidationEnvironment: []string{
-			"OTEL_GATEWAY_ENDPOINT=" + *validationEndpoint,
-		},
-		ValidationTimeout: *validationTimeout,
+		Platform:         platform,
+		SourceBinaryPath: sourceBinaryPath,
+		GatewayEndpoint:  *gatewayEndpoint,
+		OTLPCAFile:       strings.TrimSpace(*otlpCAFile),
+		OpAMPServerURL:   resolvedOpAMPURL,
+		CredentialSource: opampdomain.CredentialSource(*opampCredentialSource),
+		Environment:      strings.TrimSpace(*envName),
+		HostTags:         hostTags,
+		HealthEndpoint:   defaultHealthEndpoint,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "install Agent: %v\n", err)
@@ -247,19 +161,24 @@ func runUninstall(
 	flags.Usage = func() {
 		fmt.Fprintln(
 			stderr,
-			"usage: agentctl uninstall [--state-path <path>] [--timeout <duration>]",
+			"usage: agentctl uninstall [--state-path <path>] [--timeout <duration>] [--purge]",
 		)
 	}
 
 	statePath := flags.String(
 		"state-path",
-		agentservice.DefaultStatePath(),
+		agentinstallation.DefaultStatePath(),
 		"Agent lifecycle state path",
 	)
 	timeout := flags.Duration(
 		"timeout",
 		defaultUninstallTimeout,
 		"maximum time to wait for safe dependency teardown",
+	)
+	purge := flags.Bool(
+		"purge",
+		false,
+		"remove persisted state database, mTLS certificates, and credentials",
 	)
 
 	if err := parseCompatibilityFlags(flags, args); err != nil {
@@ -296,13 +215,61 @@ func runUninstall(
 		return 1
 	}
 
+	var supervisorStateDir string
+	if *purge {
+		if st, loadErr := newAgentStateStore(*statePath).Load(); loadErr == nil {
+			supervisorStateDir = strings.TrimSpace(st.Supervisor.StateDirectory)
+		}
+	}
+
 	if err := uninstallAgent(ctx, *statePath, *timeout); err != nil {
 		fmt.Fprintf(stderr, "uninstall Agent: %v\n", err)
 
 		return 1
 	}
 
+	if *purge {
+		if err := purgeAgentStateAndCredentials(*statePath, supervisorStateDir); err != nil {
+			fmt.Fprintf(stderr, "purge Agent state and credentials: %v\n", err)
+
+			return 1
+		}
+		fmt.Fprintln(stdout, "Agent uninstall and purge complete")
+		return 0
+	}
+
 	fmt.Fprintln(stdout, "Agent uninstall complete")
 
 	return 0
+}
+
+type stringSliceFlag []string
+
+func (s *stringSliceFlag) String() string {
+	return strings.Join(*s, ",")
+}
+
+func (s *stringSliceFlag) Set(value string) error {
+	if len(*s) > 0 && value == s.String() {
+		return nil
+	}
+	*s = append(*s, value)
+	return nil
+}
+
+func parseHostTags(entries []string) (map[string]string, error) {
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	tags := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		k, v, ok := strings.Cut(entry, "=")
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		if !ok || k == "" || v == "" {
+			return nil, fmt.Errorf("--host-tag %q must be in key=value format", entry)
+		}
+		tags[k] = v
+	}
+	return tags, nil
 }

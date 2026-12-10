@@ -8,12 +8,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/ar-imms/telemetry-agent/internal/agentstate"
 	"github.com/ar-imms/telemetry-agent/internal/identity/host"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/bootstrap"
-	config "github.com/ar-imms/telemetry-agent/internal/runtime/collector/configuration"
 	collectordomain "github.com/ar-imms/telemetry-agent/internal/runtime/collector/domain"
 	dependencydomain "github.com/ar-imms/telemetry-agent/internal/runtime/dependencies/domain"
 	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
@@ -29,7 +26,7 @@ func TestInstallerStagesAgentPersistsStateThenStartsService(
 	}
 
 	var steps []string
-	var gotBootstrapOptions bootstrap.Options
+	var gotCollectorInstallDir string
 
 	store := &recordingStateStore{
 		state: agentstate.State{
@@ -56,22 +53,16 @@ func TestInstallerStagesAgentPersistsStateThenStartsService(
 
 			return nil
 		},
-		bootstrap: func(
+		installCollector: func(
 			_ context.Context,
-			options bootstrap.Options,
-		) (bootstrap.Result, error) {
-			steps = append(steps, "bootstrap")
-			gotBootstrapOptions = options
+			installDir string,
+			_ identity.PlatformInfo,
+		) (string, error) {
+			steps = append(steps, "install-collector")
+			gotCollectorInstallDir = installDir
 
-			return bootstrap.Result{
-				Artifact: bootstrap.Artifact{
-					Version: "0.160.0",
-				},
-				BinaryPath: "/opt/ar-imms/telemetry-agent/collector/" +
-					"versions/0.160.0/otelcol-contrib",
-				ConfigPath: "/var/lib/ar-imms/telemetry-agent/" +
-					"collector.yaml",
-			}, nil
+			return "/opt/ar-imms/telemetry-agent/collector/" +
+				"versions/0.160.0/otelcol-contrib", nil
 		},
 		installSupervisor: func(_ context.Context, installDir string, _ identity.PlatformInfo) (string, error) {
 			steps = append(steps, "install-supervisor")
@@ -106,20 +97,15 @@ func TestInstallerStagesAgentPersistsStateThenStartsService(
 		},
 	}
 
-	configInput := config.RenderInput{
-		Platform: platform,
-	}
-
 	layout, err := installer.Install(context.Background(), Options{
-		Platform:              platform,
-		SourceBinaryPath:      "/tmp/release/agentctl",
-		ConfigRoot:            "/srv/ar-imms/collector-config",
-		GatewayEndpoint:       "gateway.example:4317",
-		HealthEndpoint:        "http://127.0.0.1:13133",
-		OpAMPServerURL:        "ws://127.0.0.1:4320/v1/opamp",
-		ConfigInput:           configInput,
-		ValidationEnvironment: []string{"OTEL_GATEWAY_ENDPOINT=gateway.example:4317"},
-		ValidationTimeout:     30 * time.Second,
+		Platform:         platform,
+		SourceBinaryPath: "/tmp/release/agentctl",
+		GatewayEndpoint:  "gateway.example:4317",
+		HealthEndpoint:   "http://127.0.0.1:13133",
+		OpAMPServerURL:   "ws://127.0.0.1:4320/v1/opamp",
+		CredentialSource: opampdomain.CredentialSourceFleet,
+		Environment:      "prod",
+		HostTags:         map[string]string{"rack": "r1"},
 	})
 	if err != nil {
 		t.Fatalf("Install() error = %v", err)
@@ -130,29 +116,17 @@ func TestInstallerStagesAgentPersistsStateThenStartsService(
 	}
 
 	if got, want := steps,
-		[]string{"bootstrap", "install-supervisor", "copy-agent", "start-service"}; !reflect.DeepEqual(got, want) {
+		[]string{"install-collector", "install-supervisor", "copy-agent", "start-service"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("steps = %v, want %v", got, want)
 	}
 
-	if got, want := gotBootstrapOptions.InstallDir,
+	if got, want := gotCollectorInstallDir,
 		"/opt/ar-imms/telemetry-agent/collector"; got != want {
 		t.Fatalf("Collector install directory = %q, want %q", got, want)
-	}
-	if got, want := gotBootstrapOptions.ConfigPath,
-		"/var/lib/ar-imms/telemetry-agent/collector.yaml"; got != want {
-		t.Fatalf("Collector config path = %q, want %q", got, want)
-	}
-	if !reflect.DeepEqual(gotBootstrapOptions.ConfigInput, configInput) {
-		t.Fatalf(
-			"Collector config input = %#v, want %#v",
-			gotBootstrapOptions.ConfigInput,
-			configInput,
-		)
 	}
 
 	if got, want := store.state.Collector,
 		(collectordomain.CollectorContext{
-			ConfigRoot: "/srv/ar-imms/collector-config",
 			BinaryPath: "/opt/ar-imms/telemetry-agent/collector/" +
 				"versions/0.160.0/otelcol-contrib",
 			ConfigPath:      "/var/lib/ar-imms/telemetry-agent/collector.yaml",
@@ -165,8 +139,12 @@ func TestInstallerStagesAgentPersistsStateThenStartsService(
 	if store.state.Installation == nil {
 		t.Fatal("installation = nil")
 	}
-	if got := store.state.Supervisor; got.BinaryPath == "" || !got.Enabled || got.OpAMPServerURL != "ws://127.0.0.1:4320/v1/opamp" {
-		t.Fatalf("Supervisor state = %#v, want default Supervisor owner for a new install", got)
+	if got := store.state.Supervisor; got.BinaryPath == "" || !got.Enabled ||
+		got.OpAMPServerURL != "ws://127.0.0.1:4320/v1/opamp" ||
+		got.CredentialSource != opampdomain.CredentialSourceFleet ||
+		got.Environment != "prod" ||
+		got.HostTags["rack"] != "r1" {
+		t.Fatalf("Supervisor state = %#v, want default Fleet Supervisor owner for a new install", got)
 	}
 
 	if got, want := *store.state.Installation,
@@ -182,11 +160,11 @@ func TestInstallerAcceptsWrappedMissingStateForNewInstallation(t *testing.T) {
 	installer := Installer{
 		layoutFor:       DefaultLayout,
 		copyAgentBinary: func(context.Context, string, string) error { return nil },
-		bootstrap: func(context.Context, bootstrap.Options) (bootstrap.Result, error) {
-			return bootstrap.Result{BinaryPath: "/collector", ConfigPath: "/collector.yaml"}, nil
+		installCollector: func(context.Context, string, identity.PlatformInfo) (string, error) {
+			return "/collector", nil
 		},
 		installSupervisor: func(context.Context, string, identity.PlatformInfo) (string, error) {
-			return "", nil
+			return "/supervisor", nil
 		},
 		newStateStore: func(string) stateStore { return store },
 		serviceFor: func(Layout) (serviceInstaller, error) {
@@ -198,10 +176,9 @@ func TestInstallerAcceptsWrappedMissingStateForNewInstallation(t *testing.T) {
 	}
 
 	_, err := installer.Install(context.Background(), Options{
-		Platform: platform, SourceBinaryPath: "/release/agentctl", ConfigRoot: "/release/config",
+		Platform: platform, SourceBinaryPath: "/release/agentctl",
 		GatewayEndpoint: "127.0.0.1:4317", HealthEndpoint: "http://127.0.0.1:13133",
-		DisableSupervisor: true, ConfigInput: config.RenderInput{Platform: platform},
-		ValidationTimeout: time.Second,
+		OpAMPServerURL: "ws://127.0.0.1:4320/v1/opamp",
 	})
 	if err != nil {
 		t.Fatalf("Install() error = %v, want a wrapped missing state to start a new installation", err)
@@ -209,24 +186,27 @@ func TestInstallerAcceptsWrappedMissingStateForNewInstallation(t *testing.T) {
 	if !serviceStarted {
 		t.Fatal("service was not started after initializing a new installation")
 	}
+	if store.state.Collector.ConfigPath != "/var/lib/ar-imms/telemetry-agent/collector.yaml" {
+		t.Fatalf("non-fleet Collector.ConfigPath = %q, want default layout collector.yaml", store.state.Collector.ConfigPath)
+	}
 }
 
 func TestInstallerRequiresExplicitIssuerWhenRemoteSupervisorEndpointChanges(t *testing.T) {
 	platform := identity.PlatformInfo{OS: "linux", Architecture: "amd64"}
 	store := &recordingStateStore{state: agentstate.State{
 		Supervisor: opampdomain.SupervisorContext{
-			OpAMPServerURL:   "wss://core.example.test/v1/opamp",
-			CredentialSource: opampdomain.CredentialSourceCore,
+			OpAMPServerURL:   "wss://old.example.test/v1/opamp",
+			CredentialSource: opampdomain.CredentialSourceFleet,
 			Enabled:          true,
 		},
 	}}
-	bootstrapCalled := false
+	collectorCalled := false
 	installer := Installer{
 		layoutFor:       DefaultLayout,
 		copyAgentBinary: func(context.Context, string, string) error { return nil },
-		bootstrap: func(context.Context, bootstrap.Options) (bootstrap.Result, error) {
-			bootstrapCalled = true
-			return bootstrap.Result{BinaryPath: "/collector", ConfigPath: "/collector.yaml"}, nil
+		installCollector: func(context.Context, string, identity.PlatformInfo) (string, error) {
+			collectorCalled = true
+			return "/collector", nil
 		},
 		installSupervisor: func(context.Context, string, identity.PlatformInfo) (string, error) { return "/supervisor", nil },
 		newStateStore:     func(string) stateStore { return store },
@@ -236,93 +216,43 @@ func TestInstallerRequiresExplicitIssuerWhenRemoteSupervisorEndpointChanges(t *t
 	}
 
 	_, err := installer.Install(context.Background(), Options{
-		Platform: platform, SourceBinaryPath: "/release/agentctl", ConfigRoot: "/release/config",
+		Platform: platform, SourceBinaryPath: "/release/agentctl",
 		GatewayEndpoint: "127.0.0.1:4317", HealthEndpoint: "http://127.0.0.1:13133",
-		OpAMPServerURL: "wss://fleet.example.test/v1/opamp", ConfigInput: config.RenderInput{Platform: platform},
-		ValidationTimeout: time.Second,
+		OpAMPServerURL: "wss://fleet.example.test/v1/opamp",
 	})
 	if err == nil {
 		t.Fatal("Install() accepted a changed remote endpoint without an explicit credential issuer")
 	}
-	if bootstrapCalled {
+	if collectorCalled {
 		t.Fatal("Install() began mutating installation before rejecting an ambiguous issuer")
 	}
-	if store.state.Supervisor.OpAMPServerURL != "wss://core.example.test/v1/opamp" || store.state.Supervisor.CredentialSource != opampdomain.CredentialSourceCore {
+	if store.state.Supervisor.OpAMPServerURL != "wss://old.example.test/v1/opamp" {
 		t.Fatalf("ambiguous install changed existing Supervisor state: %+v", store.state.Supervisor)
 	}
 }
 
-func TestInstallerExplicitLegacyRollbackDisablesManagedSupervisor(t *testing.T) {
+func TestInstallerRejectsNonFleetCredentialSource(t *testing.T) {
 	platform := identity.PlatformInfo{OS: "linux", Architecture: "amd64"}
-	layout, err := DefaultLayout(platform)
-	if err != nil {
-		t.Fatal(err)
-	}
-	layout.CollectorConfigurationPath = filepath.Join(t.TempDir(), "collector.yaml")
-	endpoint := "wss://opamp.example.test/v1/opamp"
-	store := &recordingStateStore{state: agentstate.State{
-		Installation: &servicedomain.AgentInstallation{},
-		Supervisor: opampdomain.SupervisorContext{
-			BinaryPath:     "/opt/ar-imms/telemetry-agent/opampsupervisor/supervisor",
-			OpAMPServerURL: endpoint,
-			Enabled:        true,
-		},
-		Dependencies: map[string]dependencydomain.DependencyState{},
-	}}
-	serviceRunning := true
-	var serviceSteps []string
+	store := &recordingStateStore{state: agentstate.State{}}
 	installer := Installer{
-		layoutFor: func(identity.PlatformInfo) (Layout, error) { return layout, nil },
-		copyAgentBinary: func(context.Context, string, string) error {
-			serviceSteps = append(serviceSteps, "copy")
-			if serviceRunning {
-				t.Fatal("Agent binary was replaced while the installed service was running")
-			}
-			return nil
-		},
-		bootstrap: func(_ context.Context, options bootstrap.Options) (bootstrap.Result, error) {
-			if err := os.WriteFile(options.ConfigPath, []byte("candidate\n"), 0o600); err != nil {
-				return bootstrap.Result{}, err
-			}
-			return bootstrap.Result{BinaryPath: "/collector", ConfigPath: "/collector.yaml"}, nil
-		},
-		installSupervisor: func(context.Context, string, identity.PlatformInfo) (string, error) {
-			t.Fatal("legacy rollback must not install or activate a Supervisor")
-			return "", nil
-		},
-		newStateStore: func(string) stateStore { return store },
+		layoutFor:         DefaultLayout,
+		copyAgentBinary:   func(context.Context, string, string) error { return nil },
+		installCollector:  func(context.Context, string, identity.PlatformInfo) (string, error) { return "/collector", nil },
+		installSupervisor: func(context.Context, string, identity.PlatformInfo) (string, error) { return "/supervisor", nil },
+		newStateStore:     func(string) stateStore { return store },
 		serviceFor: func(Layout) (serviceInstaller, error) {
-			return stoppingServiceInstaller{
-				stop: func(context.Context, Layout) error {
-					serviceSteps = append(serviceSteps, "stop")
-					serviceRunning = false
-					return nil
-				},
-				install: func(context.Context, Layout) error {
-					serviceSteps = append(serviceSteps, "restart")
-					serviceRunning = true
-					return nil
-				},
-			}, nil
+			return serviceInstallerFunc(func(context.Context, Layout) error { return nil }), nil
 		},
 	}
-	_, err = installer.Install(context.Background(), Options{
-		Platform: platform, SourceBinaryPath: "/tmp/agentctl", ConfigRoot: "/etc/ar-imms",
+
+	_, err := installer.Install(context.Background(), Options{
+		Platform: platform, SourceBinaryPath: "/release/agentctl",
 		GatewayEndpoint: "127.0.0.1:4317", HealthEndpoint: "http://127.0.0.1:13133",
-		DisableSupervisor: true, ConfigInput: config.RenderInput{Platform: platform},
-		ValidationTimeout: time.Second,
+		OpAMPServerURL:   "wss://fleet.example.test/v1/opamp",
+		CredentialSource: opampdomain.CredentialSource("core"),
 	})
-	if err != nil {
-		t.Fatalf("Install() rollback error = %v", err)
-	}
-	if store.state.Supervisor.Enabled || store.state.Supervisor.OpAMPServerURL != "" {
-		t.Fatalf("Supervisor state after rollback = %#v, want disabled with no endpoint", store.state.Supervisor)
-	}
-	if store.state.Supervisor.BinaryPath == "" {
-		t.Fatal("rollback discarded the pinned Supervisor path needed to support a later migration")
-	}
-	if !reflect.DeepEqual(serviceSteps, []string{"stop", "copy", "restart"}) {
-		t.Fatalf("service and binary sequence = %v, want stop, copy, restart", serviceSteps)
+	if err == nil {
+		t.Fatal("Install() accepted non-fleet credential source")
 	}
 }
 
@@ -332,7 +262,6 @@ func TestInstallerRestartsExistingServiceWhenStatePersistenceFails(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	layout.CollectorConfigurationPath = filepath.Join(t.TempDir(), "collector.yaml")
 	persistErr := fmt.Errorf("state database unavailable")
 	store := &recordingStateStore{
 		state: agentstate.State{
@@ -352,14 +281,11 @@ func TestInstallerRestartsExistingServiceWhenStatePersistenceFails(t *testing.T)
 			}
 			return nil
 		},
-		bootstrap: func(_ context.Context, options bootstrap.Options) (bootstrap.Result, error) {
-			if err := os.WriteFile(options.ConfigPath, []byte("candidate\n"), 0o600); err != nil {
-				return bootstrap.Result{}, err
-			}
-			return bootstrap.Result{BinaryPath: "/collector", ConfigPath: "/collector.yaml"}, nil
+		installCollector: func(context.Context, string, identity.PlatformInfo) (string, error) {
+			return "/collector", nil
 		},
 		installSupervisor: func(context.Context, string, identity.PlatformInfo) (string, error) {
-			return "", nil
+			return "/supervisor", nil
 		},
 		newStateStore: func(string) stateStore { return store },
 		serviceFor: func(Layout) (serviceInstaller, error) {
@@ -379,10 +305,9 @@ func TestInstallerRestartsExistingServiceWhenStatePersistenceFails(t *testing.T)
 	}
 
 	_, err = installer.Install(context.Background(), Options{
-		Platform: platform, SourceBinaryPath: "/tmp/agentctl", ConfigRoot: "/etc/ar-imms",
+		Platform: platform, SourceBinaryPath: "/tmp/agentctl",
 		GatewayEndpoint: "127.0.0.1:4317", HealthEndpoint: "http://127.0.0.1:13133",
-		DisableSupervisor: true, ConfigInput: config.RenderInput{Platform: platform},
-		ValidationTimeout: time.Second,
+		OpAMPServerURL: "wss://opamp.example.test/v1/opamp", CredentialSource: opampdomain.CredentialSourceFleet,
 	})
 	if !errors.Is(err, persistErr) {
 		t.Fatalf("Install() error = %v, want wrapped state persistence error", err)
@@ -398,17 +323,12 @@ func TestInstallerRestartsExistingServiceWhenStatePersistenceFails(t *testing.T)
 func TestInstallerRestoresPreviousOwnerAfterTargetServiceStartFailure(t *testing.T) {
 	platform := identity.PlatformInfo{OS: "linux", Architecture: "amd64"}
 	activationErr := errors.New("target service start failed")
-	configPath := filepath.Join(t.TempDir(), "collector.yaml")
-	if err := os.WriteFile(configPath, []byte("previous collector configuration\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	previousConfigSecurity := setConfigSecurityForTest(t, configPath)
 	layout := Layout{
 		Platform:                    "linux",
 		InstallDirectory:            "/new/install",
 		DataDirectory:               "/new/data",
 		AgentBinaryPath:             "/new/agentctl",
-		CollectorConfigurationPath:  configPath,
+		CollectorConfigurationPath:  filepath.Join(t.TempDir(), "collector.yaml"),
 		SupervisorInstallDirectory:  "/new/supervisor",
 		SupervisorConfigurationPath: "/new/supervisor.yaml",
 		SupervisorStateDirectory:    "/new/supervisor-state",
@@ -417,7 +337,7 @@ func TestInstallerRestoresPreviousOwnerAfterTargetServiceStartFailure(t *testing
 	}
 	previousState := agentstate.State{
 		Collector: collectordomain.CollectorContext{
-			BinaryPath: "/old/collector", ConfigPath: configPath,
+			BinaryPath: "/old/collector", ConfigPath: layout.CollectorConfigurationPath,
 			GatewayEndpoint: "gateway.old:4317", HealthEndpoint: "http://127.0.0.1:13133",
 		},
 		Supervisor: opampdomain.SupervisorContext{BinaryPath: "/old/opampsupervisor"},
@@ -440,22 +360,9 @@ func TestInstallerRestoresPreviousOwnerAfterTargetServiceStartFailure(t *testing
 			}
 			return nil
 		},
-		bootstrap: func(_ context.Context, options bootstrap.Options) (bootstrap.Result, error) {
-			steps = append(steps, "bootstrap")
-			if options.ConfigPath == configPath {
-				t.Fatal("update bootstrap rendered directly over the active Collector configuration")
-			}
-			activeConfig, err := os.ReadFile(configPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got, want := string(activeConfig), "previous collector configuration\n"; got != want {
-				t.Fatalf("active Collector config during staging = %q, want prior config %q", got, want)
-			}
-			if err := os.WriteFile(options.ConfigPath, []byte("target collector configuration\n"), 0o640); err != nil {
-				return bootstrap.Result{}, err
-			}
-			return bootstrap.Result{BinaryPath: "/new/collector", ConfigPath: options.ConfigPath}, nil
+		installCollector: func(context.Context, string, identity.PlatformInfo) (string, error) {
+			steps = append(steps, "install-collector")
+			return "/new/collector", nil
 		},
 		installSupervisor: func(context.Context, string, identity.PlatformInfo) (string, error) {
 			steps = append(steps, "install-supervisor")
@@ -475,16 +382,6 @@ func TestInstallerRestoresPreviousOwnerAfterTargetServiceStartFailure(t *testing
 					installCount++
 					if installCount == 1 {
 						steps = append(steps, "start-target")
-						if got := captureConfigSecurityForTest(t, configPath); got != previousConfigSecurity {
-							t.Fatalf("target Collector config security = %q, want preserved prior security %q", got, previousConfigSecurity)
-						}
-						activeConfig, err := os.ReadFile(configPath)
-						if err != nil {
-							t.Fatal(err)
-						}
-						if got, want := string(activeConfig), "target collector configuration\n"; got != want {
-							t.Fatalf("target service started with Collector config %q, want %q", got, want)
-						}
 						if !store.state.Supervisor.Enabled {
 							t.Fatal("target service started before Supervisor ownership was persisted")
 						}
@@ -503,10 +400,9 @@ func TestInstallerRestoresPreviousOwnerAfterTargetServiceStartFailure(t *testing
 	}
 
 	_, err := installer.Install(context.Background(), Options{
-		Platform: platform, SourceBinaryPath: "/tmp/new-agentctl", ConfigRoot: "/etc/ar-imms",
+		Platform: platform, SourceBinaryPath: "/tmp/new-agentctl",
 		GatewayEndpoint: "gateway.new:4317", HealthEndpoint: "http://127.0.0.1:13133",
-		OpAMPServerURL: "wss://opamp.example.test/v1/opamp", CredentialSource: opampdomain.CredentialSourceCore,
-		ConfigInput: config.RenderInput{Platform: platform}, ValidationTimeout: time.Second,
+		OpAMPServerURL: "wss://opamp.example.test/v1/opamp", CredentialSource: opampdomain.CredentialSourceFleet,
 	})
 	if !errors.Is(err, activationErr) {
 		t.Fatalf("Install() error = %v, want target service start error", err)
@@ -517,14 +413,7 @@ func TestInstallerRestoresPreviousOwnerAfterTargetServiceStartFailure(t *testing
 	if !reflect.DeepEqual(store.state, previousState) {
 		t.Fatalf("Install() error = %v; transition steps = %v; persisted Agent state = %#v, want previous owner state %#v", err, steps, store.state, previousState)
 	}
-	configBytes, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := string(configBytes), "previous collector configuration\n"; got != want {
-		t.Fatalf("active Collector config = %q, want restored previous config %q", got, want)
-	}
-	if got, want := steps, []string{"bootstrap", "install-supervisor", "stop", "copy-agent", "start-target", "stop", "restart-previous"}; !reflect.DeepEqual(got, want) {
+	if got, want := steps, []string{"install-collector", "install-supervisor", "stop", "copy-agent", "start-target", "stop", "restart-previous"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("transition steps = %v, want %v", got, want)
 	}
 }

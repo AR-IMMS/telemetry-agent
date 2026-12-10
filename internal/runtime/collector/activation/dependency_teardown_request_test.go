@@ -13,9 +13,6 @@ import (
 func TestRequestAllDependencyUninstallsUsesOneGenerationForAllPersistedDependencies(t *testing.T) {
 	store := agentstate.NewFileStore(filepath.Join(t.TempDir(), "state.json"))
 	if err := store.Save(agentstate.State{
-		DesiredGeneration:   7,
-		ActivatedGeneration: 7,
-		AppliedGeneration:   7,
 		Dependencies: map[string]dependencydomain.DependencyState{
 			"windows-exporter":       {Enabled: true},
 			"libre-hardware-monitor": {Enabled: true},
@@ -36,12 +33,9 @@ func TestRequestAllDependencyUninstallsUsesOneGenerationForAllPersistedDependenc
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if state.DesiredGeneration != 8 || state.ActivatedGeneration != 7 || state.AppliedGeneration != 7 {
-		t.Fatalf("generation after request: desired=%d activated=%d applied=%d", state.DesiredGeneration, state.ActivatedGeneration, state.AppliedGeneration)
-	}
 	for _, name := range changed {
 		dependency := state.Dependencies[name]
-		if dependency.Enabled || dependency.PendingTeardown == nil || dependency.PendingTeardown.Action != dependencydomain.TeardownActionUninstall || dependency.PendingTeardown.Generation != 8 {
+		if dependency.Enabled || dependency.PendingTeardown == nil || dependency.PendingTeardown.Action != dependencydomain.TeardownActionUninstall {
 			t.Fatalf("dependency %q teardown state = %+v", name, dependency)
 		}
 	}

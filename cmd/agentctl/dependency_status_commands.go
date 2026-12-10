@@ -112,6 +112,6 @@ func runDependencyPending(ctx context.Context, args []string, stdout io.Writer, 
 		}
 	}
 
-	return dependencycommands.PendingTeardowns(stdout, pendingTeardowns, state.AppliedGeneration)
+	return dependencycommands.PendingTeardowns(stdout, pendingTeardowns, 0)
 
 }

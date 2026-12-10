@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 
-	activationdomain "github.com/ar-imms/telemetry-agent/internal/runtime/collector/activation/domain"
 	collectordomain "github.com/ar-imms/telemetry-agent/internal/runtime/collector/domain"
 	dependencydomain "github.com/ar-imms/telemetry-agent/internal/runtime/dependencies/domain"
 	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
@@ -13,14 +12,10 @@ import (
 )
 
 type persistedState struct {
-	Collector           collectordomain.CollectorContext    `json:"collector"`
-	Supervisor          opampdomain.SupervisorContext       `json:"supervisor,omitempty"`
-	DesiredGeneration   uint64                              `json:"desiredGeneration"`
-	ActivatedGeneration uint64                              `json:"activatedGeneration"`
-	AppliedGeneration   uint64                              `json:"appliedGeneration"`
-	PendingActivation   *activationdomain.PendingActivation `json:"pendingActivation,omitempty"`
-	Dependencies        map[string]persistedDependencyState `json:"dependencies"`
-	Installation        *servicedomain.AgentInstallation    `json:"installation,omitempty"`
+	Collector    collectordomain.CollectorContext    `json:"collector"`
+	Supervisor   opampdomain.SupervisorContext       `json:"supervisor,omitempty"`
+	Dependencies map[string]persistedDependencyState `json:"dependencies"`
+	Installation *servicedomain.AgentInstallation    `json:"installation,omitempty"`
 }
 
 type persistedDependencyState struct {
@@ -44,14 +39,10 @@ func (s State) MarshalJSON() ([]byte, error) {
 		}
 	}
 	return json.Marshal(persistedState{
-		Collector:           s.Collector,
-		Supervisor:          s.Supervisor,
-		DesiredGeneration:   s.DesiredGeneration,
-		ActivatedGeneration: s.ActivatedGeneration,
-		AppliedGeneration:   s.AppliedGeneration,
-		PendingActivation:   s.PendingActivation,
-		Dependencies:        dependencies,
-		Installation:        s.Installation,
+		Collector:    s.Collector,
+		Supervisor:   s.Supervisor,
+		Dependencies: dependencies,
+		Installation: s.Installation,
 	})
 }
 
@@ -85,10 +76,6 @@ func (s *State) UnmarshalJSON(data []byte) error {
 	*s = State{
 		Collector:           persisted.Collector,
 		Supervisor:          persisted.Supervisor,
-		DesiredGeneration:   persisted.DesiredGeneration,
-		ActivatedGeneration: persisted.ActivatedGeneration,
-		AppliedGeneration:   persisted.AppliedGeneration,
-		PendingActivation:   persisted.PendingActivation,
 		Dependencies:        dependencies,
 		Installation:        persisted.Installation,
 		dependencyOwnership: ownership,

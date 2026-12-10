@@ -3,10 +3,14 @@ package http
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	pemutil "encoding/pem"
 	"fmt"
 	"io"
 	nethttp "net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -17,8 +21,9 @@ import (
 
 const maxResponseBytes = 64 << 10
 
-// NewClient creates an HTTP adapter using the caller's TLS and timeout policy.
-// It rejects redirects so enrollment secrets cannot be forwarded to another endpoint.
+// NewClientWithCA configures explicit Fleet TLS trust when a CA is supplied.
+// Without a custom CA, the client retains its default TLS trust policy.
+// Custom trust roots are never installed system-wide.
 func NewClient(client *nethttp.Client) application.Client {
 	if client == nil {
 		client = &nethttp.Client{Timeout: 15 * time.Second}
@@ -28,6 +33,72 @@ func NewClient(client *nethttp.Client) application.Client {
 		return nethttp.ErrUseLastResponse
 	}
 	return httpClient{client: &secureClient}
+}
+
+// NewClientWithCA adds an operator-supplied CA to OS trust for Fleet TLS.
+// The CA is used only by this HTTP client and is never installed system-wide.
+func NewClientWithCA(client *nethttp.Client, caFile string) (application.Client, error) {
+	if strings.TrimSpace(caFile) == "" {
+		return NewClient(client), nil
+	}
+	contents, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("read Fleet CA file")
+	}
+	hasCA := false
+	remaining := bytes.TrimSpace(contents)
+	for len(remaining) > 0 {
+		block, rest := pemutil.Decode(remaining)
+		if block == nil || block.Type != "CERTIFICATE" {
+			return nil, fmt.Errorf("parse Fleet CA file")
+		}
+		certificate, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("parse Fleet CA certificate")
+		}
+		if certificate.IsCA {
+			hasCA = true
+		}
+		remaining = bytes.TrimSpace(rest)
+	}
+	if !hasCA {
+		return nil, fmt.Errorf("fleet CA file contains no CA certificate")
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(contents) {
+		return nil, fmt.Errorf("fleet CA file contains no usable PEM certificates")
+	}
+	if client == nil {
+		client = &nethttp.Client{Timeout: 15 * time.Second}
+	}
+	secureClient := *client
+	transport, ok := secureClient.Transport.(*nethttp.Transport)
+	if secureClient.Transport == nil {
+		transport, ok = nethttp.DefaultTransport.(*nethttp.Transport)
+	}
+	if !ok {
+		return nil, fmt.Errorf("fleet TLS transport cannot be extended with a CA")
+	}
+	transport = transport.Clone()
+	tlsConfig := transport.TLSClientConfig
+	if tlsConfig == nil {
+		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	} else {
+		tlsConfig = tlsConfig.Clone()
+		if tlsConfig.MinVersion < tls.VersionTLS12 {
+			tlsConfig.MinVersion = tls.VersionTLS12
+		}
+	}
+
+	// Reject insecure TLS settings inherited from the caller.
+	if tlsConfig.InsecureSkipVerify {
+		return nil, fmt.Errorf("insecure Fleet TLS verification is not supported")
+	}
+
+	tlsConfig.RootCAs = roots
+	transport.TLSClientConfig = tlsConfig
+	secureClient.Transport = transport
+	return NewClient(&secureClient), nil
 }
 
 type httpClient struct{ client *nethttp.Client }

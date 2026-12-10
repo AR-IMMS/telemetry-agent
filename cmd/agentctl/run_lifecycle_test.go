@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"net"
 	"testing"
 
 	"github.com/ar-imms/telemetry-agent/internal/runtime/collector/activation"
@@ -24,6 +25,9 @@ func TestRunCollectorUsesDefaultStatePath(t *testing.T) {
 		&stderr,
 		dependencies{
 			prepareInstallationIdentity: skipInstallationIdentityPreparation,
+			listenStatus: func(network, _ string) (net.Listener, error) {
+				return net.Listen(network, "127.0.0.1:0")
+			},
 			runCollectorRuntime: func(
 				ctx context.Context,
 				statePath string,
@@ -92,6 +96,9 @@ func TestRunCollectorPassesDependencyTeardownToRuntime(t *testing.T) {
 		dependencies{
 			prepareInstallationIdentity: skipInstallationIdentityPreparation,
 			teardownDependency:          teardown,
+			listenStatus: func(network, _ string) (net.Listener, error) {
+				return net.Listen(network, "127.0.0.1:0")
+			},
 			runCollectorRuntime: func(
 				ctx context.Context,
 				gotStatePath string,

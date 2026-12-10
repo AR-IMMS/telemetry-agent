@@ -1,6 +1,7 @@
 package opampsupervisorconfig
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -20,7 +21,18 @@ func TestRenderAllowlistedFallbackAndAuthenticatedConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(content)
-	for _, expected := range []string{"auth: bearertokenauth", "accepts_remote_config: true", "reports_remote_config: true", "$REMOTE_CONFIG", "automatic_config_rollback: true", "filename:", "opamp-supervisor.token"} {
+	for _, expected := range []string{
+		"auth: bearertokenauth",
+		"accepts_remote_config: true",
+		"accepts_restart_command: true",
+		"reports_available_components: true",
+		"reports_effective_config: true",
+		"reports_health: true",
+		"$REMOTE_CONFIG",
+		"automatic_config_rollback: true",
+		"filename:",
+		"opamp-supervisor.token",
+	} {
 		if !strings.Contains(text, expected) {
 			t.Fatalf("Supervisor config lacks %q: %s", expected, text)
 		}
@@ -80,4 +92,103 @@ func TestRenderRejectsInvalidServerTrustRootPath(t *testing.T) {
 			t.Fatalf("CA path %q was accepted", path)
 		}
 	}
+}
+
+func TestRenderIncludesAgentDescriptionAndMTLS(t *testing.T) {
+	attrs := BuildAgentAttributes("Linux", "amd64", "node-01", "prod", map[string]string{
+		"asset_id": "asset-42",
+		"rack":     "rack-a1",
+	})
+	content, err := Render(Config{
+		ServerEndpoint: "wss://opamp.example.test/v1/opamp",
+		ServerCAFile:   "ca.pem",
+		ClientCertFile: "client.crt",
+		ClientKeyFile:  "client.key",
+		CollectorPath:  "collector",
+		LocalConfig:    "local.yaml",
+		FallbackConfig: "fallback.yaml",
+		StateDirectory: "state",
+		Attributes:     attrs,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Server struct {
+			TLS struct {
+				CAFile   string `yaml:"ca_file"`
+				CertFile string `yaml:"cert_file"`
+				KeyFile  string `yaml:"key_file"`
+			} `yaml:"tls"`
+		} `yaml:"server"`
+		Capabilities map[string]bool `yaml:"capabilities"`
+		Agent        struct {
+			Description struct {
+				NonIdentifyingAttributes map[string]string `yaml:"non_identifying_attributes"`
+			} `yaml:"description"`
+		} `yaml:"agent"`
+	}
+	if err := yaml.Unmarshal(content, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	for _, capName := range []string{"accepts_remote_config", "accepts_restart_command", "reports_available_components", "reports_effective_config", "reports_health"} {
+		if !parsed.Capabilities[capName] {
+			t.Fatalf("expected capability %s=true", capName)
+		}
+	}
+	gotAttrs := parsed.Agent.Description.NonIdentifyingAttributes
+	if gotAttrs["os.type"] != "linux" || gotAttrs["deployment.environment.name"] != "prod" || gotAttrs["arimms.tag.asset_id"] != "asset-42" || gotAttrs["arimms.tag.rack"] != "rack-a1" {
+		t.Fatalf("unexpected non_identifying_attributes: %#v", gotAttrs)
+	}
+	if parsed.Server.TLS.CertFile != "client.crt" || parsed.Server.TLS.KeyFile != "client.key" {
+		t.Fatalf("unexpected mTLS paths: %#v", parsed.Server.TLS)
+	}
+}
+
+func TestRenderRejectsPartialMTLSAndInvalidAttributes(t *testing.T) {
+	base := Config{
+		ServerEndpoint: "wss://opamp.example.test/v1/opamp",
+		CollectorPath:  "collector",
+		LocalConfig:    "local.yaml",
+		FallbackConfig: "fallback.yaml",
+		StateDirectory: "state",
+	}
+	partial := base
+	partial.ClientCertFile = "client.crt"
+	if _, err := Render(partial); err == nil {
+		t.Fatal("expected error when client cert is set without client key")
+	}
+	badAttr := base
+	badAttr.Attributes = map[string]string{"bad\nkey": "val"}
+	if _, err := Render(badAttr); err == nil {
+		t.Fatal("expected error for attribute key containing newline")
+	}
+}
+
+func TestEnsureMinimalConfigs(t *testing.T) {
+	dir := t.TempDir()
+	localPath, fallbackPath, err := EnsureMinimalConfigs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if localPath == "" || fallbackPath == "" {
+		t.Fatal("expected non-empty minimal config paths")
+	}
+	var parsed map[string]any
+	if err := yaml.Unmarshal([]byte(readFileForTest(t, localPath)), &parsed); err != nil {
+		t.Fatalf("minimal local config invalid YAML: %v", err)
+	}
+	svc, _ := parsed["service"].(map[string]any)
+	if _, hasPipelines := svc["pipelines"]; hasPipelines {
+		t.Fatal("minimal local config must not define service.pipelines")
+	}
+}
+
+func readFileForTest(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

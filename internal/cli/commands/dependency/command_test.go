@@ -43,3 +43,23 @@ func TestNewCommandForwardsLegacyPathAndExitCode(t *testing.T) {
 		t.Fatalf("exit code = %d, want 7", gotExitCode)
 	}
 }
+
+func TestNewCommandRegistersOnlyImplementedSubcommands(t *testing.T) {
+	group := NewCommand(
+		func(context.Context, []string, io.Writer, io.Writer) int { return 0 },
+		func(int) {},
+	)
+
+	var names []string
+	for _, sub := range group.Commands() {
+		if sub.Name() == "configure" {
+			t.Fatal("unexpected unimplemented subcommand \"configure\" registered")
+		}
+		names = append(names, sub.Name())
+	}
+
+	want := []string{"disable", "install", "list", "pending", "status", "uninstall"}
+	if !reflect.DeepEqual(names, want) {
+		t.Fatalf("registered subcommands = %v, want %v", names, want)
+	}
+}

@@ -199,13 +199,22 @@ func collectorEvidence(observation RuntimeObservation) (EvidenceState, string) {
 	if observation.CollectorState != "" && observation.LastError != "" {
 		return EvidenceDegraded, "runtime_error_observed"
 	}
+
+	if observation.AwaitingEnrollment &&
+		observation.CollectorState == CollectorStateStopped {
+		return EvidenceUnknown, "awaiting_enrollment"
+	}
+
 	switch observation.CollectorState {
 	case CollectorStateReady:
 		return EvidenceHealthy, "collector_ready"
+
 	case CollectorStateFailed, CollectorStateStopped:
 		return EvidenceDegraded, "collector_not_running"
+
 	case CollectorStateStarting, CollectorStateStopping:
 		return EvidenceUnknown, "collector_transitioning"
+
 	default:
 		return EvidenceUnknown, "collector_state_not_observed"
 	}
@@ -229,6 +238,11 @@ func configurationEvidence(observation RuntimeObservation) (EvidenceState, strin
 }
 
 func supervisorEvidence(observation RuntimeObservation) (EvidenceState, string) {
+	if observation.AwaitingEnrollment &&
+		observation.CollectorState == CollectorStateStopped &&
+		observation.LastError == "" {
+		return EvidenceUnknown, "awaiting_enrollment"
+	}
 	switch observation.CollectorState {
 	case CollectorStateReady:
 		return EvidenceHealthy, "managed_supervisor_collector_ready"

@@ -5,21 +5,33 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/url"
+	"os"
+	"runtime"
 	"strings"
 	"time"
 
 	credentialstore "github.com/ar-imms/telemetry-agent/internal/identity/credentials"
-	enrollment "github.com/ar-imms/telemetry-agent/internal/identity/enrollment/application"
 	fleetenrollment "github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/application"
 	fleetdomain "github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/domain"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/collector/supervisor"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/opamp"
+	hostidentity "github.com/ar-imms/telemetry-agent/internal/identity/host"
+	opampsupervisorconfig "github.com/ar-imms/telemetry-agent/internal/runtime/opamp"
 	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/process"
+	processowner "github.com/ar-imms/telemetry-agent/internal/runtime/process"
 )
+
+// SupervisorCollectorOptions describes the Collector runtime parameters handed
+// to the official OpAMP Supervisor.
+type SupervisorCollectorOptions struct {
+	BinaryPath      string
+	ConfigPath      string
+	GatewayEndpoint string
+	HealthEndpoint  string
+	ReadinessBody   string
+	OTLPTokenFile   string
+	OTLPCAFile      string
+	OnReady         func() error
+}
 
 const managedSupervisorStartupTimeout = 30 * time.Second
 const managedCredentialPollInterval = 5 * time.Second
@@ -28,23 +40,20 @@ var errSupervisorCredentialChanged = errors.New("Supervisor credential changed")
 
 // runManagedSupervisor starts the sole Collector owner for one activated
 // configuration snapshot and binds readiness to that exact snapshot.
-func runManagedSupervisor(ctx context.Context, statePath string, managed opampdomain.SupervisorContext, collector supervisor.Options, attemptRepository enrollment.AttemptRepository, fleetRepository fleetenrollment.AttemptRepository) error {
-	if attemptRepository == nil {
-		return fmt.Errorf("Supervisor enrollment repository is required")
-	}
+func runManagedSupervisor(ctx context.Context, statePath string, managed opampdomain.SupervisorContext, collector SupervisorCollectorOptions, fleetRepository fleetenrollment.AttemptRepository) error {
 	for {
-		credentialReference, err := currentSupervisorCredentialReference(attemptRepository, fleetRepository, managed)
+		credentialReference, err := currentSupervisorCredentialReference(fleetRepository, managed)
 		if err != nil {
 			return err
 		}
-		err = runManagedSupervisorOnce(ctx, statePath, credentialReference, managed, collector, attemptRepository, fleetRepository)
+		err = runManagedSupervisorOnce(ctx, statePath, credentialReference, managed, collector, fleetRepository)
 		if !errors.Is(err, errSupervisorCredentialChanged) {
 			return err
 		}
 	}
 }
 
-func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReference string, managed opampdomain.SupervisorContext, collector supervisor.Options, attemptRepository enrollment.AttemptRepository, fleetRepository fleetenrollment.AttemptRepository) error {
+func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReference string, managed opampdomain.SupervisorContext, collector SupervisorCollectorOptions, fleetRepository fleetenrollment.AttemptRepository) error {
 	if !managed.Enabled || strings.TrimSpace(managed.BinaryPath) == "" || strings.TrimSpace(managed.OpAMPServerURL) == "" || strings.TrimSpace(managed.StateDirectory) == "" {
 		return fmt.Errorf("enabled OpAMP Supervisor runtime context is incomplete")
 	}
@@ -53,7 +62,7 @@ func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReferenc
 	if credentialReference != "" {
 		var err error
 		tokenPath, err = credentials.ProvisionSupervisorToken(credentialReference)
-		if err != nil && !errors.Is(err, enrollment.ErrCredentialNotFound) {
+		if err != nil {
 			return fmt.Errorf("provision protected Supervisor bearer file: %w", err)
 		}
 	}
@@ -62,14 +71,25 @@ func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReferenc
 			return err
 		}
 	}
+	localConfigPath := collector.ConfigPath
+	fallbackConfigPath := collector.ConfigPath
+	if managed.CredentialSource == opampdomain.CredentialSourceFleet || isMissingConfigFile(localConfigPath) {
+		var minErr error
+		localConfigPath, fallbackConfigPath, minErr = opampsupervisorconfig.EnsureMinimalConfigsWithHealthEndpoint(managed.StateDirectory, collector.HealthEndpoint)
+		if minErr != nil {
+			return fmt.Errorf("materialize minimal Collector configs for Fleet Supervisor: %w", minErr)
+		}
+	}
+	attrs := buildSupervisorAgentAttributes(managed)
 	configBytes, err := opampsupervisorconfig.Render(opampsupervisorconfig.Config{
 		ServerEndpoint: managed.OpAMPServerURL,
 		ServerCAFile:   managed.ServerCAFile,
 		TokenFile:      tokenPath,
 		CollectorPath:  collector.BinaryPath,
-		LocalConfig:    collector.ConfigPath,
-		FallbackConfig: collector.ConfigPath,
+		LocalConfig:    localConfigPath,
+		FallbackConfig: fallbackConfigPath,
 		StateDirectory: managed.StateDirectory,
+		Attributes:     attrs,
 	})
 	if err != nil {
 		return fmt.Errorf("render protected OpAMP Supervisor configuration: %w", err)
@@ -92,17 +112,25 @@ func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReferenc
 	processContext, cancel := context.WithCancel(ctx)
 	defer cancel()
 	processDone := make(chan error, 1)
+	environment := []string{"OTEL_GATEWAY_ENDPOINT=" + collector.GatewayEndpoint}
+	if collector.OTLPTokenFile != "" {
+		environment = append(environment, "AR_IMMS_OTLP_TOKEN_FILE="+collector.OTLPTokenFile)
+		environment = append(
+			environment,
+			"AR_IMMS_OTLP_CA_FILE="+collector.OTLPCAFile,
+		)
+	}
 	go func() {
 		processDone <- processowner.Run(processContext, processowner.Options{
 			Executable:  managed.BinaryPath,
 			Arguments:   []string{"--feature-gates=opampsupervisor.Extensions", "--config=" + configPath},
-			Environment: []string{"OTEL_GATEWAY_ENDPOINT=" + collector.GatewayEndpoint},
+			Environment: environment,
 		})
 	}()
 	credentialChanged := make(chan struct{}, 1)
 	credentialWatchContext, cancelCredentialWatch := context.WithCancel(processContext)
 	defer cancelCredentialWatch()
-	go watchSupervisorCredential(credentialWatchContext, attemptRepository, fleetRepository, managed, credentialReference, credentialChanged)
+	go watchSupervisorCredential(credentialWatchContext, fleetRepository, managed, credentialReference, credentialChanged)
 	readinessDone := make(chan error, 1)
 	go func() {
 		readinessDone <- waitForManagedCollectorReadiness(processContext, collector.HealthEndpoint, collector.ReadinessBody, managedSupervisorStartupTimeout)
@@ -167,44 +195,11 @@ func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReferenc
 	}
 }
 
-func currentSupervisorCredentialReference(repository enrollment.AttemptRepository, fleetRepository fleetenrollment.AttemptRepository, supervisor opampdomain.SupervisorContext) (string, error) {
+func currentSupervisorCredentialReference(fleetRepository fleetenrollment.AttemptRepository, supervisor opampdomain.SupervisorContext) (string, error) {
 	endpoint := strings.TrimSpace(supervisor.OpAMPServerURL)
 	switch supervisor.CredentialSource {
-	case opampdomain.CredentialSourceFleet:
+	case opampdomain.CredentialSourceFleet, "":
 		return fleetSupervisorCredentialReference(fleetRepository, endpoint)
-	case opampdomain.CredentialSourceCore:
-		if fleetRepository != nil {
-			attempt, err := fleetRepository.LoadAttempt()
-			if err == nil && attempt.Result != nil && strings.TrimSpace(attempt.Result.OpAMPEndpoint) == endpoint {
-				return "", fmt.Errorf("core credential source conflicts with registered Fleet endpoint")
-			}
-			if err != nil && !errors.Is(err, fleetenrollment.ErrNoAttempt) {
-				return "", fmt.Errorf("load Fleet endpoint binding for Supervisor: %w", err)
-			}
-		}
-		return coreSupervisorCredentialReference(repository)
-	case "":
-		// Older local Supervisor state has no issuer field. A registered Fleet
-		// attempt is still usable only when its endpoint matches exactly. A
-		// remote endpoint without matching Fleet state is ambiguous and must not
-		// receive the legacy Core credential.
-		if fleetRepository != nil {
-			attempt, err := fleetRepository.LoadAttempt()
-			if err == nil {
-				if attempt.Status != fleetdomain.AttemptRegistered || attempt.Result == nil || attempt.CredentialRef == "" ||
-					strings.TrimSpace(attempt.Result.OpAMPEndpoint) != endpoint {
-					return "", fmt.Errorf("legacy Supervisor endpoint does not match registered Fleet enrollment state")
-				}
-				return attempt.CredentialRef, nil
-			}
-			if !errors.Is(err, fleetenrollment.ErrNoAttempt) {
-				return "", fmt.Errorf("load Fleet credential reference for Supervisor: %w", err)
-			}
-		}
-		if !isLoopbackSupervisorEndpoint(endpoint) {
-			return "", fmt.Errorf("refusing Core Supervisor credential for remote endpoint without an explicit credential source")
-		}
-		return coreSupervisorCredentialReference(repository)
 	default:
 		return "", fmt.Errorf("unsupported Supervisor credential source %q", supervisor.CredentialSource)
 	}
@@ -227,37 +222,7 @@ func fleetSupervisorCredentialReference(repository fleetenrollment.AttemptReposi
 	return attempt.CredentialRef, nil
 }
 
-func coreSupervisorCredentialReference(repository enrollment.AttemptRepository) (string, error) {
-	attempt, err := repository.LoadAttempt()
-	if errors.Is(err, enrollment.ErrNoAttempt) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("load Core enrollment credential reference for Supervisor: %w", err)
-	}
-	if attempt.AccessCredentialRef != "" && attempt.Status == enrollment.AttemptRegistered {
-		return attempt.AccessCredentialRef, nil
-	}
-	if attempt.PreviousAccessCredentialRef != "" {
-		return attempt.PreviousAccessCredentialRef, nil
-	}
-	return "", nil
-}
-
-func isLoopbackSupervisorEndpoint(endpoint string) bool {
-	parsed, err := url.Parse(strings.TrimSpace(endpoint))
-	if err != nil || (parsed.Scheme != "ws" && parsed.Scheme != "wss") {
-		return false
-	}
-	host := strings.TrimSpace(parsed.Hostname())
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	address := net.ParseIP(host)
-	return address != nil && address.IsLoopback()
-}
-
-func watchSupervisorCredential(ctx context.Context, repository enrollment.AttemptRepository, fleetRepository fleetenrollment.AttemptRepository, supervisor opampdomain.SupervisorContext, initialReference string, changed chan<- struct{}) {
+func watchSupervisorCredential(ctx context.Context, fleetRepository fleetenrollment.AttemptRepository, supervisor opampdomain.SupervisorContext, initialReference string, changed chan<- struct{}) {
 	ticker := time.NewTicker(managedCredentialPollInterval)
 	defer ticker.Stop()
 	for {
@@ -265,7 +230,7 @@ func watchSupervisorCredential(ctx context.Context, repository enrollment.Attemp
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			current, err := currentSupervisorCredentialReference(repository, fleetRepository, supervisor)
+			current, err := currentSupervisorCredentialReference(fleetRepository, supervisor)
 			if err == nil && current != initialReference {
 				select {
 				case changed <- struct{}{}:
@@ -305,6 +270,30 @@ func waitForManagedCollectorReadiness(ctx context.Context, endpoint, body string
 	}
 }
 
+func isMissingConfigFile(path string) bool {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return true
+	}
+	info, err := os.Stat(trimmed)
+	return err != nil || info.IsDir()
+}
+
 func samePath(left, right string) bool {
 	return strings.EqualFold(strings.TrimSpace(left), strings.TrimSpace(right))
+}
+
+func buildSupervisorAgentAttributes(managed opampdomain.SupervisorContext) map[string]string {
+	osName := runtime.GOOS
+	arch := runtime.GOARCH
+	hostname, _ := os.Hostname()
+	if info, err := hostidentity.CollectPlatformInfo(); err == nil {
+		if strings.TrimSpace(info.OS) != "" {
+			osName = info.OS
+		}
+		if strings.TrimSpace(info.Hostname) != "" {
+			hostname = info.Hostname
+		}
+	}
+	return opampsupervisorconfig.BuildAgentAttributes(osName, arch, hostname, managed.Environment, managed.HostTags)
 }

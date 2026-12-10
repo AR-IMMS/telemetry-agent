@@ -19,9 +19,6 @@ func TestWaitForDependenciesRemovedWaitsUntilTeardownsComplete(
 	)
 
 	if err := store.Save(agentstate.State{
-		DesiredGeneration:   8,
-		ActivatedGeneration: 8,
-		AppliedGeneration:   8,
 		Dependencies: map[string]dependencydomain.DependencyState{
 			"node-exporter": {
 				Enabled: false,

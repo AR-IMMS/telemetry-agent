@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 )
@@ -17,51 +16,10 @@ func runDependencyInstall(ctx context.Context, args []string, stdout io.Writer, 
 
 		return 2
 	}
-	if len(names) == 0 {
-		if deps.listDependencies == nil {
-			fmt.Fprintln(
-				stderr,
-				"install dependency: lister is not configured",
-			)
-
-			return 1
-		}
-
-		definitions, err := deps.listDependencies(ctx)
-		if err != nil {
-			fmt.Fprintf(stderr, "install dependency: %v\n", err)
-
-			return 1
-		}
-
-		if deps.selectDependencies == nil {
-			fmt.Fprintln(
-				stderr,
-				"install dependency: selector is not configured",
-			)
-
-			return 1
-		}
-
-		names, err = deps.selectDependencies(
-			ctx,
-			definitions,
-			stdout,
-		)
-		if errors.Is(err, errDependencySelectionCancelled) {
-			fmt.Fprintln(stdout, "Dependency installation cancelled.")
-
-			return 0
-		}
-		if err != nil {
-			fmt.Fprintf(stderr, "install dependency: %v\n", err)
-
-			return 1
-		}
-	} else if len(names) != 1 {
+	if len(names) != 1 {
 		fmt.Fprintln(
 			stderr,
-			"usage error: dependency install accepts exactly one dependency name",
+			"usage error: dependency install requires exactly one dependency name",
 		)
 		fmt.Fprintln(stderr)
 		writeDependencyHelp(stderr)

@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	config "github.com/ar-imms/telemetry-agent/internal/runtime/collector/configuration"
+	"github.com/ar-imms/telemetry-agent/internal/platform/atomicfs"
 )
 
 // RenderWindowsExporterConfig creates the complete Agent-owned exporter config.
@@ -40,7 +40,7 @@ func WriteWindowsExporterConfig(
 		return err
 	}
 
-	if err := config.WriteAtomic(options.ConfigPath, rendered, 0600); err != nil {
+	if err := atomicfs.WriteFile(options.ConfigPath, rendered, 0600); err != nil {
 		return fmt.Errorf("write Windows Exporter configuration: %w", err)
 	}
 

@@ -11,10 +11,9 @@ const dependencyHelpText = `Usage:
 
 Commands:
   list                               List dependencies available on this operating system.
-  install [dependency-name]          Install by name or select in a terminal.
+  install <dependency-name>          Install a managed dependency by name.
   status [--state-path <path>]       Show lifecycle status of managed dependencies.
   pending [--state-path <path>]      List scheduled dependency teardowns.
-  configure [--state-path <path>]     Configure enabled managed dependencies in a terminal.
   disable <dependency-name> [--state-path <path>]
                                     Persist desired disable; Agent Service converges asynchronously.
   uninstall <dependency-name> [--state-path <path>]
@@ -148,7 +147,7 @@ func TestRunDependencyInstallWithExtraArgumentsWritesHelpToStandardError(
 		)
 	}
 
-	wantStderr := "usage error: dependency install accepts exactly one dependency name\n\n" +
+	wantStderr := "usage error: dependency install requires exactly one dependency name\n\n" +
 		dependencyHelpText
 
 	if stderr.String() != wantStderr {

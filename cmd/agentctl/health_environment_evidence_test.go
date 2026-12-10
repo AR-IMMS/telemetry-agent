@@ -8,14 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/ar-imms/telemetry-agent/internal/agentstate"
 	"github.com/ar-imms/telemetry-agent/internal/app"
 	identityhost "github.com/ar-imms/telemetry-agent/internal/identity/host"
 	identitysqlite "github.com/ar-imms/telemetry-agent/internal/identity/sqlite"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/bootstrap"
 	collectordomain "github.com/ar-imms/telemetry-agent/internal/runtime/collector/domain"
+	"github.com/ar-imms/telemetry-agent/internal/runtime/provisioning"
 	"github.com/ar-imms/telemetry-agent/internal/testsupport/sqlitefixture"
 )
 
@@ -80,12 +81,12 @@ func TestAgentEnvironmentEvidenceIncludesVerifiedCollectorVersion(t *testing.T) 
 		t.Fatalf("persist Agent installation ID: %v", err)
 	}
 
-	artifact, err := bootstrap.SelectArtifact(identityhost.PlatformInfo{OS: runtime.GOOS, Architecture: runtime.GOARCH})
+	artifact, err := provisioning.SelectArtifact(identityhost.PlatformInfo{OS: runtime.GOOS, Architecture: runtime.GOARCH})
 	if err != nil {
 		t.Fatal(err)
 	}
 	installDir := filepath.Join(t.TempDir(), "collector")
-	versionDir := filepath.Join(installDir, "versions", fmt.Sprintf("otelcol-contrib-%s-%s-%s", artifact.Version, artifact.OS, artifact.Architecture))
+	versionDir := filepath.Join(installDir, "versions", fmt.Sprintf("%s-%s-%s-%s", strings.TrimSuffix(artifact.BinaryName, ".exe"), artifact.Version, artifact.OS, artifact.Architecture))
 	if err := os.MkdirAll(versionDir, 0o700); err != nil {
 		t.Fatal(err)
 	}

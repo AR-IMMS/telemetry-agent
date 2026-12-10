@@ -6,13 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"path/filepath"
 	"strings"
 
-	"github.com/ar-imms/telemetry-agent/internal/agentstate"
 	agenthealth "github.com/ar-imms/telemetry-agent/internal/health"
 	"github.com/ar-imms/telemetry-agent/internal/identity/host"
-	config "github.com/ar-imms/telemetry-agent/internal/runtime/collector/configuration"
 	"github.com/ar-imms/telemetry-agent/internal/runtime/dependencies"
 	dependencydomain "github.com/ar-imms/telemetry-agent/internal/runtime/dependencies/domain"
 	agentservice "github.com/ar-imms/telemetry-agent/internal/runtime/service"
@@ -40,6 +37,11 @@ func runCollector(
 		agentservice.DefaultStatePath(),
 		"persistent Agent state path",
 	)
+	statusAddress := flags.String(
+		"status-address",
+		defaultStatusListenAddress,
+		"Agent status HTTP listen address",
+	)
 
 	if err := parseCompatibilityFlags(flags, args); err != nil {
 		flags.Usage()
@@ -62,6 +64,14 @@ func runCollector(
 			"--state-path must not be empty",
 		)
 	}
+	if strings.TrimSpace(*statusAddress) == "" {
+		return usageError(
+			stderr,
+			flags,
+			"--status-address must not be empty",
+		)
+	}
+	deps.statusListenAddress = strings.TrimSpace(*statusAddress)
 	if err := runCollectorRuntime(ctx, *statePath, deps); err != nil {
 		fmt.Fprintf(stderr, "run Collector: %v\n", err)
 
@@ -113,9 +123,13 @@ func runCollectorRuntime(
 		listenStatus = net.Listen
 	}
 
+	listenAddr := strings.TrimSpace(deps.statusListenAddress)
+	if listenAddr == "" {
+		listenAddr = defaultStatusListenAddress
+	}
 	listener, err := listenStatus(
 		"tcp",
-		defaultStatusListenAddress,
+		listenAddr,
 	)
 	if err != nil {
 		return fmt.Errorf("listen Agent status endpoint: %w", err)
@@ -156,6 +170,16 @@ func runCollectorRuntime(
 		)
 	}()
 
+	opsDone := make(chan struct{})
+	if opsRunner := newRuntimeOperationsRunner(statePath, reporter); opsRunner != nil {
+		go func() {
+			defer close(opsDone)
+			_ = opsRunner.Run(runContext)
+		}()
+	} else {
+		close(opsDone)
+	}
+
 	runtimeErr := runRuntimeWithHealth(
 		runContext,
 		statePath,
@@ -165,6 +189,7 @@ func runCollectorRuntime(
 
 	cancelRun()
 	statusErr := <-statusDone
+	<-opsDone
 
 	if runtimeErr != nil {
 		return runtimeErr
@@ -174,45 +199,6 @@ func runCollectorRuntime(
 	}
 
 	return nil
-}
-
-func configurationLayers(configRoot string, osName string) ([]config.Layer, error) {
-	osName = strings.ToLower(strings.TrimSpace(osName))
-	if osName != "linux" && osName != "windows" {
-		return nil, fmt.Errorf("unsupported operating system %q", osName)
-	}
-
-	return []config.Layer{
-		{Name: "base", Path: filepath.Join(configRoot, "base", "otel.yaml")},
-		{Name: "profile", Path: filepath.Join(configRoot, "profiles", "laptop.yaml")},
-		{Name: "os", Path: filepath.Join(configRoot, "os", osName, "otel.yaml")},
-	}, nil
-}
-
-func dependencyMetricsReceiverLayer(
-	catalog dependency.Catalog,
-	osName string,
-	state agentstate.State,
-	additional ...string,
-) (config.InlineLayer, error) {
-	enabledDependencies := make(dependency.EnabledSet, len(state.Dependencies))
-	for name, dependencyState := range state.Dependencies {
-		if dependencyState.Enabled {
-			enabledDependencies[name] = struct{}{}
-		}
-	}
-	managedReceivers, err := catalog.CollectorReceivers(osName, enabledDependencies)
-	if err != nil {
-		return config.InlineLayer{}, err
-	}
-
-	receivers := append(
-		[]string{"otlp", "hostmetrics"},
-		managedReceivers...,
-	)
-	receivers = append(receivers, additional...)
-
-	return config.MetricsReceiverLayer(receivers), nil
 }
 
 func defaultDependencyTeardown(

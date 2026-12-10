@@ -26,6 +26,9 @@ type RuntimeObservation struct {
 	ValidUntil            *time.Time
 	SupervisorConfigured  bool
 	ConfigurationObserved bool
+	// AwaitingEnrollment indicates that managed runtime
+	// activation is intentionally blocked by enrollment policy.
+	AwaitingEnrollment bool
 }
 
 // ObservationReporter accepts evidence produced by the Runtime Collector owner.

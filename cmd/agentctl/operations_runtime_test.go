@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	enrollment "github.com/ar-imms/telemetry-agent/internal/identity/enrollment/application"
+	"github.com/ar-imms/telemetry-agent/internal/identity/credentials"
 	operationsnats "github.com/ar-imms/telemetry-agent/internal/operations/nats"
 )
 
@@ -17,7 +17,7 @@ func TestOperationsBindingLoaderTracksProtectedCredentialReplacementAndRevocatio
 		InstallationID: "installation-1", BindingID: "binding-a", Stream: "REQUESTS", Durable: "AGENT_A"}
 	loader := operationsBindingLoader(base, "revision-7", "ops-binding-a", func(reference string) (string, error) {
 		if reference != "ops-binding-a" || !present {
-			return "", enrollment.ErrCredentialNotFound
+			return "", credentials.ErrCredentialNotFound
 		}
 		return credential, nil
 	})

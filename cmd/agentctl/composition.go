@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -10,23 +11,19 @@ import (
 
 	agenthealth "github.com/ar-imms/telemetry-agent/internal/health"
 	"github.com/ar-imms/telemetry-agent/internal/identity/host"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/bootstrap"
 	"github.com/ar-imms/telemetry-agent/internal/runtime/collector/activation"
-	"github.com/ar-imms/telemetry-agent/internal/runtime/collector/supervisor"
 	"github.com/ar-imms/telemetry-agent/internal/runtime/dependencies"
 	librehardwaremonitor "github.com/ar-imms/telemetry-agent/internal/runtime/dependencies/libre_hardware_monitor"
 	nodeexporter "github.com/ar-imms/telemetry-agent/internal/runtime/dependencies/node_exporter"
 	windowsexporter "github.com/ar-imms/telemetry-agent/internal/runtime/dependencies/windows_exporter"
+	"github.com/ar-imms/telemetry-agent/internal/runtime/provisioning"
 	agentinstallation "github.com/ar-imms/telemetry-agent/internal/runtime/service"
 	servicedomain "github.com/ar-imms/telemetry-agent/internal/runtime/service/domain"
-	"io"
 )
 
 const (
-	defaultValidationEndpoint   = "127.0.0.1:4317"
 	defaultGatewayEndpoint      = "127.0.0.1:4317"
 	defaultStatusListenAddress  = "127.0.0.1:13134"
-	defaultValidationTimeout    = 2 * time.Minute
 	defaultHealthEndpoint       = "http://127.0.0.1:13133"
 	defaultStartupTimeout       = 30 * time.Second
 	defaultShutdownTimeout      = 10 * time.Second
@@ -37,26 +34,20 @@ const (
 
 type dependencies struct {
 	collectPlatform               func() (identity.PlatformInfo, error)
-	runBootstrap                  bootstrapRunFunc
-	downloader                    bootstrap.Downloader
-	runner                        bootstrap.CommandRunner
-	runSupervisor                 supervisorRunFunc
+	downloader                    provisioning.Downloader
 	installDependency             dependencyInstallFunc
 	listDependencies              dependencyListFunc
 	manageDependency              managedDependencyInstallFunc
 	manageDependencyLifecycle     managedDependencyLifecycleFunc
-	selectDependencies            dependencySelectionFunc
 	listDependencyStatuses        dependencyStatusListFunc
 	runCollectorRuntime           collectorRuntimeRunFunc
 	prepareInstallationIdentity   func(string) error
-	runEnrollment                 enrollmentRunFunc
 	runFleetEnrollment            fleetEnrollmentRunFunc
 	readFleetInvitationToken      func(io.Writer) (string, error)
 	provisionFleetSupervisor      fleetSupervisorProvisionFunc
-	readBootstrapToken            func(io.Writer) (string, error)
 	teardownDependency            dependencyTeardownFunc
-	configureDependencies         dependencyConfigureFunc
 	listenStatus                  statusListenerFunc
+	statusListenAddress           string
 	serveStatus                   statusServerRunFunc
 	healthEvidenceSources         func(string) []agenthealth.EvidenceSource
 	environmentEvidence           func(string) *identity.EnvironmentEvidence
@@ -90,12 +81,6 @@ type dependencyStatusListFunc func(
 	context.Context,
 ) ([]dependency.StatusResult, error)
 
-type dependencySelectionFunc func(
-	context.Context,
-	[]dependency.Definition,
-	io.Writer,
-) ([]string, error)
-
 type dependencyInstallFunc func(
 	context.Context,
 	string,
@@ -104,18 +89,6 @@ type dependencyInstallFunc func(
 type dependencyListFunc func(
 	context.Context,
 ) ([]dependency.Definition, error)
-
-type bootstrapRunFunc func(
-	context.Context,
-	bootstrap.Options,
-	bootstrap.Downloader,
-	bootstrap.CommandRunner,
-) (bootstrap.Result, error)
-
-type supervisorRunFunc func(
-	context.Context,
-	supervisor.Options,
-) error
 
 type dependencyTeardownFunc = agentlifecycle.DependencyTeardownFunc
 
@@ -145,11 +118,9 @@ type statusServerRunFunc func(
 
 // defaultDependencies wires production implementations for the agentctl binary.
 func defaultDependencies() dependencies {
-	downloader := bootstrap.HTTPDownloader{}
-	runner := bootstrap.OSCommandRunner{}
+	downloader := provisioning.HTTPDownloader{}
 	agentInstaller := agentinstallation.NewInstaller(
 		downloader,
-		runner,
 		newAgentStateStore,
 	)
 
@@ -160,10 +131,7 @@ func defaultDependencies() dependencies {
 
 	return dependencies{
 		collectPlatform: identity.CollectPlatformInfo,
-		runBootstrap:    bootstrap.Run,
 		downloader:      downloader,
-		runner:          runner,
-		runSupervisor:   supervisor.Run,
 
 		agentInstallationLayout: agentinstallation.DefaultLayout,
 		uninstallAgent:          agentUninstaller,
@@ -174,51 +142,23 @@ func defaultDependencies() dependencies {
 		manageDependency: newManagedDependencyInstaller(
 			identity.CollectPlatformInfo,
 			defaultInstallDependency,
-			bootstrap.OSCommandRunner{},
 		),
 		manageDependencyLifecycle: newManagedDependencyLifecycle(
 			identity.CollectPlatformInfo,
-			bootstrap.OSCommandRunner{},
 		),
-		listDependencies: defaultListDependencies,
-		selectDependencies: newTerminalDependencyMultiSelector(
-			func() bool {
-				inputInfo, inputErr := os.Stdin.Stat()
-				outputInfo, outputErr := os.Stdout.Stat()
-
-				return inputErr == nil &&
-					outputErr == nil &&
-					inputInfo.Mode()&os.ModeCharDevice != 0 &&
-					outputInfo.Mode()&os.ModeCharDevice != 0
-			},
-			runDependencyMultiSelectProgram(os.Stdin),
-		),
+		listDependencies:            defaultListDependencies,
 		listDependencyStatuses:      defaultListDependencyStatuses,
 		runCollectorRuntime:         runAgentCollectorRuntime,
 		prepareInstallationIdentity: prepareAgentInstallationIdentity,
-		runEnrollment:               runAgentEnrollment,
 		runFleetEnrollment:          runAgentFleetEnrollment,
 		readFleetInvitationToken:    readFleetInvitationToken,
 		provisionFleetSupervisor:    provisionFleetSupervisor,
-		readBootstrapToken:          readBootstrapToken,
-		configureDependencies: newTerminalDependencyConfigurer(
-			func() bool {
-				inputInfo, inputErr := os.Stdin.Stat()
-				outputInfo, outputErr := os.Stdout.Stat()
-
-				return inputErr == nil &&
-					outputErr == nil &&
-					inputInfo.Mode()&os.ModeCharDevice != 0 &&
-					outputInfo.Mode()&os.ModeCharDevice != 0
-			},
-			runDependencyConfigureProgram(os.Stdin),
-		),
-		listenStatus:          net.Listen,
-		serveStatus:           agenthealth.ServeStatus,
-		healthEvidenceSources: newAgentHealthEvidenceSources,
-		environmentEvidence:   newAgentEnvironmentEvidence,
+		listenStatus:                net.Listen,
+		serveStatus:                 agenthealth.ServeStatus,
+		healthEvidenceSources:       newAgentHealthEvidenceSources,
+		environmentEvidence:         newAgentEnvironmentEvidence,
 		runCollectorRuntimeWithHealth: func(ctx context.Context, statePath string, teardown dependencyTeardownFunc, reporter agenthealth.ObservationReporter) error {
-			return runRuntimeWithReconciliation(ctx, statePath, teardown, reporter, runner)
+			return agentlifecycle.RunCollectorRuntime(ctx, statePath, teardown, reporter, newAgentRuntimeStoreFactory())
 		},
 		fetchHealthStatus: defaultFetchHealthStatus,
 	}
@@ -306,7 +246,7 @@ func defaultDependencyCatalog() (dependency.Catalog, error) {
 			CollectorReceiver: "prometheus/windows_exporter",
 			Install: windowsexporter.NewWindowsExporterInstaller(
 				windowsExporterOptions,
-				bootstrap.HTTPDownloader{},
+				provisioning.HTTPDownloader{},
 			),
 			Inspect: windowsexporter.NewWindowsExporterInspector(
 				windowsExporterOptions,
@@ -331,7 +271,7 @@ func defaultDependencyCatalog() (dependency.Catalog, error) {
 			CollectorReceiver: "prometheus/node_exporter",
 			Install: nodeexporter.NewInstaller(
 				nodeExporterOptions,
-				bootstrap.HTTPDownloader{},
+				provisioning.HTTPDownloader{},
 			),
 			Inspect: nodeexporter.NewInspector(
 				nodeExporterOptions,
@@ -357,7 +297,7 @@ func defaultDependencyCatalog() (dependency.Catalog, error) {
 			CollectorReceiver: "prometheus/libre_hardware_monitor",
 			Install: librehardwaremonitor.NewInstaller(
 				lhmOptions,
-				bootstrap.HTTPDownloader{},
+				provisioning.HTTPDownloader{},
 			),
 			Inspect: librehardwaremonitor.NewInspector(
 				lhmOptions,

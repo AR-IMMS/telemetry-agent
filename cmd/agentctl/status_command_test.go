@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -130,5 +131,21 @@ func TestRunDispatchesDoctorCommandAndListsItInHelp(t *testing.T) {
 	}
 	if !strings.Contains(help.String(), "service     Run the Windows Service dispatcher (Windows internal entrypoint).") {
 		t.Fatalf("root help does not identify the Windows service entrypoint: %s", help.String())
+	}
+}
+
+func TestRunStatusJSONEmitsStructuredDiagnosticsWhenEndpointUnavailable(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	deps := dependencies{
+		fetchHealthStatus: func(context.Context, string) (agenthealth.Snapshot, error) {
+			return agenthealth.Snapshot{}, context.DeadlineExceeded
+		},
+	}
+	code := runStatus(context.Background(), []string{"--json", "--state-path", filepath.Join(t.TempDir(), "missing.db")}, &stdout, &stderr, deps)
+	if code != 0 {
+		t.Fatalf("runStatus --json exit=%d stderr=%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `"diagnostics"`) || !strings.Contains(stdout.String(), `"health_error": "timeout"`) {
+		t.Fatalf("unexpected JSON status output:\n%s", stdout.String())
 	}
 }

@@ -71,6 +71,8 @@ type ExecutionStore interface {
 type Executor struct {
 	Registry         *Registry
 	Store            ExecutionStore
+	Verifier         EnvelopeVerifier
+	RequireSignature bool
 	InstallationID   string
 	BindingID        string
 	Now              func() time.Time
@@ -168,6 +170,14 @@ func (e Executor) validate(request Request, now time.Time) error {
 	if len(request.Parameters) > 0 && !json.Valid(request.Parameters) {
 		return fmt.Errorf("%w: parameters are not JSON", ErrInvalidEnvelope)
 	}
+	if e.RequireSignature || e.Verifier != nil {
+		if e.Verifier == nil {
+			return fmt.Errorf("%w: verifier is not configured", ErrInvalidSignature)
+		}
+		if err := e.Verifier.Verify(request); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -187,6 +197,7 @@ func requestFingerprint(request Request) (string, error) {
 		return "", fmt.Errorf("decode operation parameters for fingerprint: %w", err)
 	}
 	request.Parameters, _ = json.Marshal(normalized)
+	request.Signature = ""
 	encoded, err := json.Marshal(request)
 	if err != nil {
 		return "", fmt.Errorf("encode canonical operation request: %w", err)

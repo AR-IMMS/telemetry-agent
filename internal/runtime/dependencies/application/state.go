@@ -110,9 +110,6 @@ func CompleteTeardown(current Snapshot, name string, generation uint64) (Snapsho
 			generation,
 		)
 	}
-	if current.AppliedGeneration < generation {
-		return current, fmt.Errorf("dependency %q teardown generation %d is not applied", normalizedName, generation)
-	}
 
 	next := cloneSnapshot(current)
 	switch dependency.PendingTeardown.Action {

@@ -1,14 +1,19 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
+	"flag"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/ar-imms/telemetry-agent/internal/agentstate"
+	"github.com/ar-imms/telemetry-agent/internal/cli/tui"
 	credentialstore "github.com/ar-imms/telemetry-agent/internal/identity/credentials"
 	"github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/application"
 	fleethttp "github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/delivery/http"
@@ -20,14 +25,144 @@ import (
 
 const fleetEnrollmentRequestTimeout = 15 * time.Second
 
-type fleetEnrollmentRunFunc func(context.Context, string, string, string, bool) (domain.Result, error)
-type fleetSupervisorProvisionFunc func(string, string) error
+type fleetEnrollmentRunFunc func(context.Context, string, string, string, string, bool, bool) (domain.Result, error)
+type fleetSupervisorProvisionFunc func(string, string, string) error
 
-func runAgentFleetEnrollment(ctx context.Context, statePath, origin, invitationToken string, resume bool) (domain.Result, error) {
+func runEnrollment(
+	ctx context.Context,
+	args []string,
+	stdout io.Writer,
+	stderr io.Writer,
+	deps dependencies,
+) int {
+	flags := flag.NewFlagSet("enroll", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() {
+		fmt.Fprintln(stderr, "usage: agentctl enroll [--fleet-origin <url>] [--fleet-ca-file <path>] [--state-path <path>] [--resume] [--re-enroll] [--provision-supervisor]")
+	}
+
+	fleetOrigin := flags.String("fleet-origin", "", "Fleet Management Server base URL")
+	fleetCAFile := flags.String("fleet-ca-file", "", "PEM CA file for Fleet Management Server TLS verification")
+	statePath := flags.String("state-path", agentservice.DefaultStatePath(), "persistent Agent state path")
+	resume := flags.Bool("resume", false, "resume an interrupted Fleet enrollment attempt")
+	reEnroll := flags.Bool("re-enroll", false, "replace existing Fleet credentials using a new invitation token")
+	provisionSupervisor := flags.Bool("provision-supervisor", false, "provision the OpAMP Supervisor with the enrolled Fleet endpoint")
+
+	if err := parseCompatibilityFlags(flags, args); err != nil {
+		flags.Usage()
+		return 2
+	}
+	if flags.NArg() != 0 {
+		return usageError(stderr, flags, "enroll does not accept positional arguments")
+	}
+	if strings.TrimSpace(*statePath) == "" {
+		return usageError(stderr, flags, "--state-path must not be empty")
+	}
+	if *resume && *reEnroll {
+		return usageError(stderr, flags, "--resume cannot be combined with --re-enroll")
+	}
+	var wizardToken string
+	var wizardEnv string
+	var wizardHostTags map[string]string
+	if !*resume && strings.TrimSpace(*fleetOrigin) == "" {
+		if tui.IsInteractiveTTY(stdout) {
+			wizardResult, wizardErr := tui.RunEnrollWizard(os.Stdin, stdout)
+			if wizardErr != nil {
+				fmt.Fprintf(stderr, "Fleet enrollment wizard cancelled: %v\n", wizardErr)
+				return 1
+			}
+			*fleetOrigin = wizardResult.FleetOrigin
+			wizardToken = wizardResult.InvitationToken
+			wizardEnv = wizardResult.Environment
+			wizardHostTags = wizardResult.HostTags
+		} else {
+			return usageError(stderr, flags, "--fleet-origin is required unless --resume is set")
+		}
+	}
+
+	var invitationToken string
+	if !*resume {
+		if wizardToken != "" {
+			invitationToken = wizardToken
+		} else {
+			readToken := deps.readFleetInvitationToken
+			if readToken == nil {
+				readToken = readFleetInvitationToken
+			}
+			var err error
+			invitationToken, err = readToken(stdout)
+			if err != nil {
+				fmt.Fprintf(stderr, "read Fleet invitation token: %v\n", err)
+				return 1
+			}
+		}
+		if strings.TrimSpace(invitationToken) == "" {
+			fmt.Fprintln(stderr, "Fleet invitation token must not be empty")
+			return 1
+		}
+	}
+
+	enrollFleet := deps.runFleetEnrollment
+	if enrollFleet == nil {
+		enrollFleet = runAgentFleetEnrollment
+	}
+	result, err := enrollFleet(ctx, *statePath, strings.TrimSpace(*fleetOrigin), invitationToken, strings.TrimSpace(*fleetCAFile), *resume, *reEnroll)
+	if err != nil {
+		fmt.Fprintf(stderr, "Fleet enrollment failed: %v\n", err)
+		return 1
+	}
+
+	if *provisionSupervisor && strings.TrimSpace(result.OpAMPEndpoint) != "" {
+		provision := deps.provisionFleetSupervisor
+		if provision == nil {
+			provision = provisionFleetSupervisor
+		}
+		if err := provision(*statePath, result.OpAMPEndpoint, strings.TrimSpace(*fleetCAFile)); err != nil {
+			fmt.Fprintf(stderr, "provision Fleet OpAMP Supervisor: %v\n", err)
+			return 1
+		}
+		if wizardEnv != "" || len(wizardHostTags) > 0 {
+			if _, updErr := newAgentStateStore(*statePath).Update(func(state *agentstate.State) error {
+				if wizardEnv != "" {
+					state.Supervisor.Environment = wizardEnv
+				}
+				if len(wizardHostTags) > 0 {
+					state.Supervisor.HostTags = wizardHostTags
+				}
+				return nil
+			}); updErr != nil {
+				fmt.Fprintf(stderr, "persist wizard environment/host tags: %v\n", updErr)
+				return 1
+			}
+		}
+	}
+
+	fmt.Fprintf(stdout, "Fleet enrollment complete: agent_id=%s node_id=%s credential_id=%s\n", result.AgentID, result.NodeID, result.CredentialID)
+	return 0
+}
+
+func readFleetInvitationToken(prompt io.Writer) (string, error) {
+	if token := strings.TrimSpace(os.Getenv("AR_IMMS_FLEET_INVITATION_TOKEN")); token != "" {
+		return token, nil
+	}
+	_ = prompt
+	reader := bufio.NewReader(os.Stdin)
+	line, err := reader.ReadString('\n')
+	if err != nil && err != io.EOF {
+		return "", err
+	}
+	return strings.TrimSpace(line), nil
+}
+
+func runAgentFleetEnrollment(ctx context.Context, statePath, origin, invitationToken, fleetCAFile string, resume, reEnroll bool) (domain.Result, error) {
+	client, err := fleethttp.NewClientWithCA(&http.Client{Timeout: fleetEnrollmentRequestTimeout}, fleetCAFile)
+	if err != nil {
+		return domain.Result{}, fmt.Errorf("configure Fleet TLS trust: %w", err)
+	}
 	service := application.Service{
 		Repository:  newAgentFleetEnrollmentStore(statePath),
 		Credentials: credentialstore.New(statePath),
-		Client:      fleethttp.NewClient(&http.Client{Timeout: fleetEnrollmentRequestTimeout}),
+		Client:      client,
 	}
 	if resume {
 		return service.Resume(ctx)
@@ -36,10 +171,13 @@ func runAgentFleetEnrollment(ctx context.Context, statePath, origin, invitationT
 	if err != nil {
 		return domain.Result{}, fmt.Errorf("load Agent installation identity: %w", err)
 	}
+	if reEnroll {
+		return service.ReEnroll(ctx, origin, installationID.String(), invitationToken)
+	}
 	return service.Start(ctx, origin, installationID.String(), invitationToken)
 }
 
-func provisionFleetSupervisor(statePath, endpoint string) error {
+func provisionFleetSupervisor(statePath, endpoint, fleetCAFile string) error {
 	if err := agentservice.ValidateOpAMPServerURL(endpoint); err != nil {
 		return fmt.Errorf("validate Fleet OpAMP endpoint: %w", err)
 	}
@@ -50,6 +188,7 @@ func provisionFleetSupervisor(statePath, endpoint string) error {
 		}
 		state.Supervisor.OpAMPServerURL = endpoint
 		state.Supervisor.CredentialSource = opampdomain.CredentialSourceFleet
+		state.Supervisor.ServerCAFile = strings.TrimSpace(fleetCAFile)
 		return nil
 	})
 	if err != nil {

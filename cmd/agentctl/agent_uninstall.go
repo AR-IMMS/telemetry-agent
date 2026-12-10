@@ -202,12 +202,10 @@ func (r managedAgentUninstallRequester) Request(
 		return fmt.Errorf("load Agent state: %w", err)
 	}
 
-	if strings.TrimSpace(state.Collector.ConfigRoot) == "" ||
-		strings.TrimSpace(state.Collector.BinaryPath) == "" ||
-		strings.TrimSpace(state.Collector.ConfigPath) == "" ||
+	if strings.TrimSpace(state.Collector.BinaryPath) == "" ||
 		strings.TrimSpace(state.Collector.GatewayEndpoint) == "" {
 		return fmt.Errorf(
-			"Collector context is not recorded; bootstrap the Collector first",
+			"Collector context is not recorded; install the Agent first",
 		)
 	}
 
@@ -252,4 +250,30 @@ func newManagedAgentUninstaller(
 	}
 
 	return uninstaller.Uninstall
+}
+
+func purgeAgentStateAndCredentials(statePath, supervisorStateDir string) error {
+	cleanedState := filepath.Clean(strings.TrimSpace(statePath))
+	if cleanedState == "" || cleanedState == "." {
+		return fmt.Errorf("state path is required for purge")
+	}
+	for _, target := range []string{
+		cleanedState,
+		cleanedState + "-wal",
+		cleanedState + "-shm",
+	} {
+		if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove %s: %w", target, err)
+		}
+	}
+	credDir := filepath.Join(filepath.Dir(cleanedState), "credentials")
+	if err := os.RemoveAll(credDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove credentials directory %s: %w", credDir, err)
+	}
+	if dir := strings.TrimSpace(supervisorStateDir); dir != "" {
+		if err := os.RemoveAll(filepath.Clean(dir)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove supervisor state directory %s: %w", dir, err)
+		}
+	}
+	return nil
 }

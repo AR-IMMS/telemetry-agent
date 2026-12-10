@@ -1,0 +1,28 @@
+# Applied only after Fleet enrollment has committed an OTLP credential.
+# AR_IMMS_OTLP_TOKEN_FILE is the protected materialized token path, not a secret.
+extensions:
+  bearertokenauth/otlp:
+    filename: '${env:AR_IMMS_OTLP_TOKEN_FILE}'
+    retry_on_failure:
+      enabled: false
+
+exporters:
+  otlphttp/gateway:
+    endpoint: 'https://${env:OTEL_GATEWAY_ENDPOINT}'
+    encoding: json
+    compression: none
+    auth:
+      authenticator: bearertokenauth/otlp
+    tls:
+      insecure: false
+      ca_file: '${env:AR_IMMS_OTLP_CA_FILE}'
+
+service:
+  extensions: [health_check, bearertokenauth/otlp]
+  pipelines:
+    metrics:
+      exporters: [otlphttp/gateway]
+    logs:
+      exporters: [otlphttp/gateway]
+    traces:
+      exporters: [otlphttp/gateway]
