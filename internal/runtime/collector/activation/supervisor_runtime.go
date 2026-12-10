@@ -73,7 +73,7 @@ func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReferenc
 	}
 	localConfigPath := collector.ConfigPath
 	fallbackConfigPath := collector.ConfigPath
-	if managed.CredentialSource == opampdomain.CredentialSourceFleet {
+	if managed.CredentialSource == opampdomain.CredentialSourceFleet || isMissingConfigFile(localConfigPath) {
 		var minErr error
 		localConfigPath, fallbackConfigPath, minErr = opampsupervisorconfig.EnsureMinimalConfigsWithHealthEndpoint(managed.StateDirectory, collector.HealthEndpoint)
 		if minErr != nil {
@@ -268,6 +268,15 @@ func waitForManagedCollectorReadiness(ctx context.Context, endpoint, body string
 		case <-ticker.C:
 		}
 	}
+}
+
+func isMissingConfigFile(path string) bool {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return true
+	}
+	info, err := os.Stat(trimmed)
+	return err != nil || info.IsDir()
 }
 
 func samePath(left, right string) bool {

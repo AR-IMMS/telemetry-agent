@@ -2,6 +2,7 @@ package agentlifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -9,7 +10,10 @@ import (
 	"github.com/ar-imms/telemetry-agent/internal/agentstate"
 	fleetenrollment "github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/application"
 	runtimecontracts "github.com/ar-imms/telemetry-agent/internal/runtime/collector/contracts"
+	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
 )
+
+var enrollmentGatePollInterval = managedCredentialPollInterval
 
 // RuntimeStoreFactory supplies context-owned persistence ports assembled by
 // application composition for one Agent state database.
@@ -53,11 +57,6 @@ func RunCollectorRuntime(
 		return fmt.Errorf("Collector context is incomplete; install the Agent before running it")
 	}
 
-	otlpTokenFile, err := PrepareCollectorOTLPToken(statePath, fleetEnrollmentStore)
-	if err != nil {
-		return err
-	}
-
 	teardownCtx, cancelTeardown := context.WithCancel(ctx)
 	defer cancelTeardown()
 	teardownDone := make(chan struct{})
@@ -92,6 +91,36 @@ func RunCollectorRuntime(
 			ConfigurationObserved: cs == runtimecontracts.CollectorStateReady,
 		})
 	}
+
+	if err := waitForFleetEnrollment(ctx, state.Supervisor, fleetEnrollmentStore, func() {
+		if healthReporter == nil {
+			return
+		}
+		healthReporter.Report(runtimecontracts.RuntimeObservation{
+			CollectorState:       runtimecontracts.CollectorStateStopped,
+			ObservedAt:           time.Now().UTC(),
+			SupervisorConfigured: true,
+			AwaitingEnrollment:   true,
+		})
+	}); err != nil {
+		cancelTeardown()
+		<-teardownDone
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			reportState(runtimecontracts.CollectorStateStopped, "")
+			return nil
+		}
+		reportState(runtimecontracts.CollectorStateFailed, err.Error())
+		return err
+	}
+
+	otlpTokenFile, err := PrepareCollectorOTLPToken(statePath, fleetEnrollmentStore)
+	if err != nil {
+		cancelTeardown()
+		<-teardownDone
+		reportState(runtimecontracts.CollectorStateFailed, err.Error())
+		return err
+	}
+
 	reportState(runtimecontracts.CollectorStateStarting, "")
 
 	runErr := runManagedSupervisor(
@@ -120,4 +149,35 @@ func RunCollectorRuntime(
 	}
 	reportState(runtimecontracts.CollectorStateStopped, "")
 	return nil
+}
+
+func waitForFleetEnrollment(
+	ctx context.Context,
+	managed opampdomain.SupervisorContext,
+	repository fleetenrollment.AttemptRepository,
+	reportAwaiting func(),
+) error {
+	awaiting, err := requiresFleetEnrollment(managed, repository)
+	if err != nil || !awaiting {
+		return err
+	}
+	if reportAwaiting != nil {
+		reportAwaiting()
+	}
+	ticker := time.NewTicker(enrollmentGatePollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			awaiting, err = requiresFleetEnrollment(managed, repository)
+			if err != nil || !awaiting {
+				return err
+			}
+			if reportAwaiting != nil {
+				reportAwaiting()
+			}
+		}
+	}
 }

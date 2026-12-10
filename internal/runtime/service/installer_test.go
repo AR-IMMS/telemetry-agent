@@ -129,6 +129,7 @@ func TestInstallerStagesAgentPersistsStateThenStartsService(
 		(collectordomain.CollectorContext{
 			BinaryPath: "/opt/ar-imms/telemetry-agent/collector/" +
 				"versions/0.160.0/otelcol-contrib",
+			ConfigPath:      "/var/lib/ar-imms/telemetry-agent/collector.yaml",
 			GatewayEndpoint: "gateway.example:4317",
 			HealthEndpoint:  "http://127.0.0.1:13133",
 		}); !reflect.DeepEqual(got, want) {
@@ -184,6 +185,9 @@ func TestInstallerAcceptsWrappedMissingStateForNewInstallation(t *testing.T) {
 	}
 	if !serviceStarted {
 		t.Fatal("service was not started after initializing a new installation")
+	}
+	if store.state.Collector.ConfigPath != "/var/lib/ar-imms/telemetry-agent/collector.yaml" {
+		t.Fatalf("non-fleet Collector.ConfigPath = %q, want default layout collector.yaml", store.state.Collector.ConfigPath)
 	}
 }
 

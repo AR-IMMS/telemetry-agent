@@ -191,6 +191,7 @@ func (i Installer) Install(ctx context.Context, options Options) (Layout, error)
 		}
 		state.Collector = collectordomain.CollectorContext{
 			BinaryPath:      collectorBinaryPath,
+			ConfigPath:      layout.CollectorConfigurationPath,
 			GatewayEndpoint: options.GatewayEndpoint,
 			HealthEndpoint:  options.HealthEndpoint,
 			OTLPCAFile:      otlpCAFile,
