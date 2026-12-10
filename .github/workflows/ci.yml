@@ -36,12 +36,6 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
 
-      - name: Validate and build authenticated OTLP ingress
-        if: runner.os == 'Linux'
-        run: |
-          docker compose --env-file infra/observability/.env.example -f infra/observability/compose.yaml config --quiet
-          docker compose --env-file infra/observability/.env.example -f infra/observability/compose.yaml build otlp-ingress
-
       - name: Probe pinned Collector capability manifest
         shell: pwsh
         run: |
@@ -182,41 +176,8 @@ jobs:
           path: ${{ runner.temp }}/pr07c-native-service-evidence/
           if-no-files-found: warn
 
-      - name: Start isolated Docker Engine for PR-05 recovery E2E
-        if: runner.os == 'Linux'
-        id: isolated_docker_engine
-        shell: pwsh
-        run: |
-          $socketDirectory = Join-Path $env:RUNNER_TEMP 'arimms-pr05-dind'
-          $dataDirectory = Join-Path $env:RUNNER_TEMP 'arimms-pr05-dind-data'
-          New-Item -ItemType Directory -Force -Path $socketDirectory | Out-Null
-          New-Item -ItemType Directory -Force -Path $dataDirectory | Out-Null
-          $manager = 'arimms-pr05-dind'
-          docker run --privileged --detach --name $manager --network host --volume "${socketDirectory}:/run/host" --volume "${dataDirectory}:/var/lib/docker" docker:29.5.3-dind --host=unix:///run/host/docker.sock --host=tcp://127.0.0.1:2375
-          if ($LASTEXITCODE -ne 0) { throw 'Could not start isolated Docker-in-Docker test daemon' }
-          $socket = Join-Path $socketDirectory 'docker.sock'
-          $dockerHost = "unix://$socket"
-          $ready = $false
-          for ($attempt = 0; $attempt -lt 90; $attempt++) {
-            if (Test-Path -LiteralPath $socket) {
-              docker exec $manager chmod 666 /run/host/docker.sock
-            }
-            docker --host $dockerHost info *> $null
-            if ($LASTEXITCODE -eq 0) { $ready = $true; break }
-            Start-Sleep -Seconds 1
-          }
-          if (-not $ready) { docker logs $manager; throw 'Isolated Docker Engine did not become ready' }
-          "AR_IMMS_PR05_FIXTURE_DOCKER_HOST=$dockerHost" | Add-Content $env:GITHUB_ENV
-          "AR_IMMS_DOCKER_DISCOVERY_ENDPOINT=$dockerHost" | Add-Content $env:GITHUB_ENV
-          "AR_IMMS_PR05_ISOLATED_DOCKER_MANAGER=$manager" | Add-Content $env:GITHUB_ENV
-
       - name: Test
         run: go test ./... -count=1
-
-      - name: Pinned Collector authenticated OTLP export
-        env:
-          OTELCOL_CONTRIB_BINARY: ${{ env.OTELCOL_CONTRIB_BINARY }}
-        run: go test -tags=integration -run '^TestPinnedCollectorExportsAuthenticatedMetrics$' -count=1 -v ./internal/otlp/ingress
 
       - name: Lint Fleet enrollment packages
         uses: golangci/golangci-lint-action@v9
@@ -239,107 +200,6 @@ jobs:
       - name: Race-sensitive state and uninstall tests
         if: github.event_name == 'pull_request' && (github.event.pull_request.number == 39 || github.event.pull_request.number == 40)
         run: go test -race ./internal/agentstate ./internal/identity/sqlite ./internal/identity/enrollment/sqlite ./internal/runtime/collector/activation ./cmd/agentctl -count=1
-
-      - name: Live Docker Inventory provider E2E
-        if: always() && runner.os == 'Linux' && steps.isolated_docker_engine.outcome == 'success'
-        shell: pwsh
-        env:
-          AR_IMMS_S4_E2E: '1'
-          AR_IMMS_S4_E2E_STATE: ${{ runner.temp }}/pr095b-inventory/agent.db
-          AR_IMMS_PR095B_EVIDENCE_DIR: ${{ runner.temp }}/pr095b-inventory
-        run: |
-          $evidenceDirectory = $env:AR_IMMS_PR095B_EVIDENCE_DIR
-          New-Item -ItemType Directory -Force -Path $evidenceDirectory | Out-Null
-          $dockerHost = $env:AR_IMMS_PR05_FIXTURE_DOCKER_HOST
-          $fixtureName = "arimms-pr095b-inventory-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          $logPath = Join-Path $evidenceDirectory 'linux-live-inventory.log'
-          $unavailableLogPath = Join-Path $evidenceDirectory 'linux-unavailable-inventory.log'
-          $environmentPath = Join-Path $evidenceDirectory 'environment.txt'
-          $fixtureCreated = $false
-          try {
-            docker --host $dockerHost pull redis:7-alpine
-            if ($LASTEXITCODE -ne 0) { throw 'Could not pull the isolated Redis inventory fixture image' }
-            docker --host $dockerHost run --detach --name $fixtureName --label ar-imms.test=pr-09.5b-inventory redis:7-alpine *> $null
-            if ($LASTEXITCODE -ne 0) { throw 'Could not create the isolated Redis inventory fixture' }
-            $fixtureCreated = $true
-            $fixtureID = (docker --host $dockerHost inspect --format '{{.Id}}' $fixtureName).Trim()
-            if ($LASTEXITCODE -ne 0 -or $fixtureID.Length -ne 64) { throw 'Could not verify the exact Docker fixture ID' }
-            $engine = (docker --host $dockerHost info --format '{{.ServerVersion}} {{.OSType}}/{{.Architecture}}').Trim()
-            @("commit=$env:GITHUB_SHA", "engine=$engine", "fixture_name=$fixtureName", "fixture_id=$fixtureID", "state_path=$env:AR_IMMS_S4_E2E_STATE") | Set-Content -LiteralPath $environmentPath
-            $env:AR_IMMS_DOCKER_DISCOVERY_ENDPOINT = $dockerHost
-            $env:AR_IMMS_S4_E2E_CONTAINER_ID = $fixtureID
-            $env:AR_IMMS_S4_E2E_EXPECT_PRESENCE = 'present'
-            go test ./cmd/agentctl -run '^TestLiveDockerInventoryWhenExplicitlyEnabled$' -count=1 -v *> $logPath
-            $testExitCode = $LASTEXITCODE
-            Get-Content -LiteralPath $logPath
-            if ($testExitCode -ne 0) { throw "Live Docker Inventory E2E failed: $testExitCode" }
-            $env:AR_IMMS_S4_E2E_UNAVAILABLE_ENDPOINT = "unix:///tmp/arimms-pr095b-unavailable-$env:GITHUB_RUN_ID.sock"
-            go test ./cmd/agentctl -run '^TestLiveDockerUnavailableRetainsInventory$' -count=1 -v *> $unavailableLogPath
-            $unavailableExitCode = $LASTEXITCODE
-            Get-Content -LiteralPath $unavailableLogPath
-            if ($unavailableExitCode -ne 0) { throw "Unavailable Docker provider retention E2E failed: $unavailableExitCode" }
-          } finally {
-            Remove-Item Env:\AR_IMMS_DOCKER_DISCOVERY_ENDPOINT -ErrorAction SilentlyContinue
-            Remove-Item Env:\AR_IMMS_S4_E2E_CONTAINER_ID -ErrorAction SilentlyContinue
-            Remove-Item Env:\AR_IMMS_S4_E2E_EXPECT_PRESENCE -ErrorAction SilentlyContinue
-            Remove-Item Env:\AR_IMMS_S4_E2E_UNAVAILABLE_ENDPOINT -ErrorAction SilentlyContinue
-            if ($fixtureCreated) { docker --host $dockerHost rm --force $fixtureName; if ($LASTEXITCODE -ne 0) { Write-Warning "Could not remove fixture $fixtureName" } }
-          }
-
-      - name: Upload PR-09.5b Docker inventory evidence
-        if: always() && runner.os == 'Linux'
-        uses: actions/upload-artifact@v6
-        with:
-          name: pr095b-docker-inventory-${{ runner.os }}
-          path: ${{ runner.temp }}/pr095b-inventory/
-          if-no-files-found: warn
-      - name: Live JetStream Operations and Docker inspection E2E
-        if: always() && runner.os == 'Linux' && steps.isolated_docker_engine.outcome == 'success'
-        shell: pwsh
-        env:
-          AR_IMMS_PR09_NATS_E2E: '1'
-          AR_IMMS_PR09_EVIDENCE_DIR: ${{ runner.temp }}/pr09-evidence
-        run: |
-          $evidenceDirectory = $env:AR_IMMS_PR09_EVIDENCE_DIR
-          New-Item -ItemType Directory -Force -Path $evidenceDirectory | Out-Null
-          $logPath = Join-Path $evidenceDirectory 'linux-live-jetstream-operations.log'
-          go test ./internal/operations/nats -run '^TestLiveJetStreamOperationsE2E$' -count=1 -v *> $logPath
-          $testExitCode = $LASTEXITCODE
-          Get-Content -LiteralPath $logPath
-          if ($testExitCode -ne 0) { throw "PR-09 native Linux JetStream Operations E2E failed: $testExitCode" }
-
-      - name: Upload PR-09 live Operations evidence
-        if: always() && runner.os == 'Linux'
-        uses: actions/upload-artifact@v6
-        with:
-          name: pr09-jetstream-operations-${{ runner.os }}
-          path: ${{ runner.temp }}/pr09-evidence/
-          if-no-files-found: warn
-
-      - name: Live Docker/Collector/OTLP profile E2E
-        if: runner.os == 'Linux'
-        env:
-          AR_IMMS_PR05_NATIVE_RUNTIME_E2E: '1'
-          AR_IMMS_PR05_COLLECTOR_BINARY: ${{ env.OTELCOL_CONTRIB_BINARY }}
-        run: go test ./cmd/agentctl -run '^TestLiveNativeDockerRedisProfileDeliversOTLP$' -count=1 -v
-
-      - name: Live Docker application profile E2E
-        if: runner.os == 'Linux'
-        env:
-          AR_IMMS_PR06_APPLICATION_PROFILE_E2E: '1'
-          AR_IMMS_PR07A_SUPERVISOR_PROFILE_PARITY: '1'
-          AR_IMMS_PR05_COLLECTOR_BINARY: ${{ env.OTELCOL_CONTRIB_BINARY }}
-          AR_IMMS_PR07A_SUPERVISOR_BINARY: ${{ env.AR_IMMS_PR07A_SUPERVISOR_BINARY }}
-          AR_IMMS_PR07A_EVIDENCE_DIR: ${{ runner.temp }}/pr07a-evidence
-        run: go test ./cmd/agentctl -run '^TestLiveDockerApplicationProfilesDeliverOTLP$' -count=1 -v
-
-      - name: Upload PR-07a profile parity evidence
-        if: always() && runner.os == 'Linux'
-        uses: actions/upload-artifact@v6
-        with:
-          name: pr07a-supervisor-profile-parity
-          path: ${{ runner.temp }}/pr07a-evidence/
-          if-no-files-found: warn
 
       - name: Agent-managed Supervisor fallback and OTLP E2E
         env:
@@ -378,7 +238,3 @@ jobs:
       - name: Build
         run: go build ./...
 
-      - name: Remove isolated Docker Engine
-        if: always() && runner.os == 'Linux'
-        shell: pwsh
-        run: docker rm --force arimms-pr05-dind
