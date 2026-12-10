@@ -37,6 +37,11 @@ func runCollector(
 		agentservice.DefaultStatePath(),
 		"persistent Agent state path",
 	)
+	statusAddress := flags.String(
+		"status-address",
+		defaultStatusListenAddress,
+		"Agent status HTTP listen address",
+	)
 
 	if err := parseCompatibilityFlags(flags, args); err != nil {
 		flags.Usage()
@@ -59,6 +64,14 @@ func runCollector(
 			"--state-path must not be empty",
 		)
 	}
+	if strings.TrimSpace(*statusAddress) == "" {
+		return usageError(
+			stderr,
+			flags,
+			"--status-address must not be empty",
+		)
+	}
+	deps.statusListenAddress = strings.TrimSpace(*statusAddress)
 	if err := runCollectorRuntime(ctx, *statePath, deps); err != nil {
 		fmt.Fprintf(stderr, "run Collector: %v\n", err)
 
@@ -110,9 +123,13 @@ func runCollectorRuntime(
 		listenStatus = net.Listen
 	}
 
+	listenAddr := strings.TrimSpace(deps.statusListenAddress)
+	if listenAddr == "" {
+		listenAddr = defaultStatusListenAddress
+	}
 	listener, err := listenStatus(
 		"tcp",
-		defaultStatusListenAddress,
+		listenAddr,
 	)
 	if err != nil {
 		return fmt.Errorf("listen Agent status endpoint: %w", err)

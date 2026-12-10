@@ -75,7 +75,7 @@ func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReferenc
 	fallbackConfigPath := collector.ConfigPath
 	if managed.CredentialSource == opampdomain.CredentialSourceFleet {
 		var minErr error
-		localConfigPath, fallbackConfigPath, minErr = opampsupervisorconfig.EnsureMinimalConfigs(managed.StateDirectory)
+		localConfigPath, fallbackConfigPath, minErr = opampsupervisorconfig.EnsureMinimalConfigsWithHealthEndpoint(managed.StateDirectory, collector.HealthEndpoint)
 		if minErr != nil {
 			return fmt.Errorf("materialize minimal Collector configs for Fleet Supervisor: %w", minErr)
 		}

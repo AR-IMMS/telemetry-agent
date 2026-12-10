@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const credentialDirectorySDDL = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+const credentialDirectorySDDL = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)"
 
 func secureDirectory(directory string) error {
 	if err := os.MkdirAll(directory, 0o700); err != nil {

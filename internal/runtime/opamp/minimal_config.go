@@ -1,9 +1,12 @@
 package opampsupervisorconfig
 
 import (
+	"bytes"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	fleetconfig "github.com/ar-imms/telemetry-agent/configs/fleet"
 )
@@ -17,21 +20,48 @@ const (
 // Collector configs into dir so opampsupervisor can merge $REMOTE_CONFIG cleanly
 // while keeping health_check (127.0.0.1:13133) available for readiness checks.
 func EnsureMinimalConfigs(dir string) (localPath string, fallbackPath string, err error) {
+	return EnsureMinimalConfigsWithHealthEndpoint(dir, "")
+}
+
+// EnsureMinimalConfigsWithHealthEndpoint materializes minimal configs using the
+// configured healthEndpoint host:port when provided, defaulting to 127.0.0.1:13133.
+func EnsureMinimalConfigsWithHealthEndpoint(dir, healthEndpoint string) (localPath string, fallbackPath string, err error) {
 	if dir == "" {
 		return "", "", fmt.Errorf("Supervisor state directory is required for minimal configs")
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", "", fmt.Errorf("create minimal config directory: %w", err)
 	}
+	localYAML := fleetconfig.MinimalLocalYAML
+	fallbackYAML := fleetconfig.FallbackYAML
+	if hostPort := parseHealthHostPort(healthEndpoint); hostPort != "" && hostPort != "127.0.0.1:13133" {
+		localYAML = bytes.ReplaceAll(localYAML, []byte("127.0.0.1:13133"), []byte(hostPort))
+		fallbackYAML = bytes.ReplaceAll(fallbackYAML, []byte("127.0.0.1:13133"), []byte(hostPort))
+	}
 	localPath = filepath.Join(dir, minimalLocalFilename)
-	if err := writeAtomicFile(localPath, fleetconfig.MinimalLocalYAML, 0o600); err != nil {
+	if err := writeAtomicFile(localPath, localYAML, 0o600); err != nil {
 		return "", "", fmt.Errorf("write minimal local config: %w", err)
 	}
 	fallbackPath = filepath.Join(dir, minimalFallbackFilename)
-	if err := writeAtomicFile(fallbackPath, fleetconfig.FallbackYAML, 0o600); err != nil {
+	if err := writeAtomicFile(fallbackPath, fallbackYAML, 0o600); err != nil {
 		return "", "", fmt.Errorf("write minimal fallback config: %w", err)
 	}
 	return localPath, fallbackPath, nil
+}
+
+func parseHealthHostPort(healthEndpoint string) string {
+	trimmed := strings.TrimSpace(healthEndpoint)
+	if trimmed == "" {
+		return ""
+	}
+	if !strings.Contains(trimmed, "://") {
+		trimmed = "http://" + trimmed
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(parsed.Host)
 }
 
 func writeAtomicFile(path string, content []byte, perm os.FileMode) error {

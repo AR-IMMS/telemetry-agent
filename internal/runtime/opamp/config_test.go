@@ -28,6 +28,7 @@ func TestRenderAllowlistedFallbackAndAuthenticatedConfiguration(t *testing.T) {
 		"reports_available_components: true",
 		"reports_effective_config: true",
 		"reports_health: true",
+		"reports_remote_config: true",
 		"$REMOTE_CONFIG",
 		"automatic_config_rollback: true",
 		"filename:",

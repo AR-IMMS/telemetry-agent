@@ -47,6 +47,7 @@ type dependencies struct {
 	provisionFleetSupervisor      fleetSupervisorProvisionFunc
 	teardownDependency            dependencyTeardownFunc
 	listenStatus                  statusListenerFunc
+	statusListenAddress           string
 	serveStatus                   statusServerRunFunc
 	healthEvidenceSources         func(string) []agenthealth.EvidenceSource
 	environmentEvidence           func(string) *identity.EnvironmentEvidence
