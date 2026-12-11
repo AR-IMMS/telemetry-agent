@@ -76,16 +76,16 @@ type OperationsStatus struct {
 
 // Report is the structured self-diagnostic output for status/doctor/TUI.
 type Report struct {
-	CheckedAt   time.Time         `json:"checked_at"`
-	AgentID     string            `json:"agent_id,omitempty"`
-	Environment string            `json:"environment,omitempty"`
-	HostTags    map[string]string `json:"host_tags,omitempty"`
-	Fleet       ProbeResult       `json:"fleet"`
-	Certificate CertStatus        `json:"certificate"`
-	ServerCA    *CertStatus       `json:"server_ca,omitempty"`
-	Gateway     ProbeResult       `json:"gateway"`
-	Supervisor  RuntimeStatus     `json:"supervisor"`
-	Collector   RuntimeStatus     `json:"collector"`
+	CheckedAt    time.Time         `json:"checked_at"`
+	AgentID      string            `json:"agent_id,omitempty"`
+	Environment  string            `json:"environment,omitempty"`
+	HostTags     map[string]string `json:"host_tags,omitempty"`
+	Fleet        ProbeResult       `json:"fleet"`
+	Certificate  CertStatus        `json:"certificate"`
+	ServerCA     *CertStatus       `json:"server_ca,omitempty"`
+	Gateway      ProbeResult       `json:"gateway"`
+	Supervisor   RuntimeStatus     `json:"supervisor"`
+	Collector    RuntimeStatus     `json:"collector"`
 	Operations   OperationsStatus  `json:"operations"`
 	StateWarning string            `json:"state_warning,omitempty"`
 }

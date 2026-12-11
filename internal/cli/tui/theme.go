@@ -3,6 +3,7 @@ package tui
 import (
 	"io"
 	"os"
+	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/mattn/go-isatty"
@@ -34,6 +35,17 @@ var (
 	styleValue = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#F8FAFC"))
 
+	styleOK = lipgloss.NewStyle().
+		Foreground(colorSuccess)
+
+	styleWarn = lipgloss.NewStyle().
+			Foreground(colorWarn)
+
+	styleErr = lipgloss.NewStyle().
+			Foreground(colorDanger)
+
+	styleDim = lipgloss.NewStyle().
+			Foreground(colorMuted)
 	styleCard = lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(colorBorder).
