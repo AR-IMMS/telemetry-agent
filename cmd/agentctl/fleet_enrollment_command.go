@@ -119,7 +119,7 @@ func runEnrollment(
 	}
 	result, err := enrollFleet(ctx, *statePath, strings.TrimSpace(*fleetOrigin), invitationToken, strings.TrimSpace(*fleetCAFile), *resume, *reEnroll)
 	if err != nil {
-		fmt.Fprintf(stderr, "Fleet enrollment failed: %v\n", err)
+		tui.PrintErrorWithHint(stderr, "Fleet enrollment failed", err, "")
 		return 1
 	}
 
@@ -149,6 +149,12 @@ func runEnrollment(
 	}
 
 	fmt.Fprintf(stdout, "Fleet enrollment complete: agent_id=%s node_id=%s credential_id=%s\n", result.AgentID, result.NodeID, result.CredentialID)
+	if tui.IsInteractiveTTY(stdout) {
+		tui.PrintNextSteps(stdout, []string{
+			"Verify live health:     agentctl status",
+			"Manage local exporters: agentctl dependency list",
+		})
+	}
 	return 0
 }
 

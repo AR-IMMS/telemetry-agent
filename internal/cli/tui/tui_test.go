@@ -132,3 +132,45 @@ func TestNoColorDisablesANSI(t *testing.T) {
 		t.Fatal("expected NoColorEnabled() = true when NO_COLOR=1")
 	}
 }
+
+func TestInstallWizardModelCollectsAndNavigatesSteps(t *testing.T) {
+	m := NewInstallWizardModel("127.0.0.1:14319")
+	typeText := func(s string) {
+		for _, r := range s {
+			next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+			m = next.(InstallWizardModel)
+		}
+	}
+	pressEnter := func() {
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		m = next.(InstallWizardModel)
+	}
+
+	// Empty required URL should stay on step 0 with error.
+	pressEnter()
+	if m.step != 0 || m.errMsg == "" {
+		t.Fatalf("expected required error on empty URL, step=%d err=%q", m.step, m.errMsg)
+	}
+	typeText("wss://fleet.example.com:28082/v1/opamp")
+	pressEnter()
+	// Accept default gateway by pressing Enter on empty input.
+	pressEnter()
+	typeText("/etc/ar-imms/ingress-root.crt")
+	pressEnter()
+	typeText("prod")
+	pressEnter()
+	typeText("rack=r1,role=db")
+	pressEnter()
+
+	if !m.completed || m.cancelled {
+		t.Fatalf("expected completed install wizard, got completed=%t cancelled=%t", m.completed, m.cancelled)
+	}
+	res := m.Result()
+	if res.OpAMPServerURL != "wss://fleet.example.com:28082/v1/opamp" ||
+		res.GatewayEndpoint != "127.0.0.1:14319" ||
+		res.OTLPCAFile != "/etc/ar-imms/ingress-root.crt" ||
+		res.Environment != "prod" ||
+		res.HostTags["role"] != "db" {
+		t.Fatalf("unexpected install wizard result: %+v", res)
+	}
+}

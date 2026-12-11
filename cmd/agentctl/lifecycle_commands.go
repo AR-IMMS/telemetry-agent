@@ -70,15 +70,35 @@ func runInstall(
 			"--gateway-endpoint must not be empty",
 		)
 	}
-	if strings.TrimSpace(*opampServerURL) != "" {
-		if err := agentinstallation.ValidateOpAMPServerURL(*opampServerURL); err != nil {
+	resolvedOpAMPURL := strings.TrimSpace(*opampServerURL)
+	if resolvedOpAMPURL == "" && *opampCredentialSource == "" && tui.IsInteractiveTTY(stdout) {
+		wizardResult, wizardErr := tui.RunInstallWizard(os.Stdin, stdout, *gatewayEndpoint)
+		if wizardErr != nil {
+			fmt.Fprintf(stderr, "Agent installation cancelled: %v\n", wizardErr)
+			return 1
+		}
+		resolvedOpAMPURL = wizardResult.OpAMPServerURL
+		if wizardResult.GatewayEndpoint != "" {
+			*gatewayEndpoint = wizardResult.GatewayEndpoint
+		}
+		if strings.TrimSpace(*otlpCAFile) == "" && wizardResult.OTLPCAFile != "" {
+			*otlpCAFile = wizardResult.OTLPCAFile
+		}
+		if strings.TrimSpace(*envName) == "" && wizardResult.Environment != "" {
+			*envName = wizardResult.Environment
+		}
+		if len(hostTags) == 0 && len(wizardResult.HostTags) > 0 {
+			hostTags = wizardResult.HostTags
+		}
+	}
+	if resolvedOpAMPURL != "" {
+		if err := agentinstallation.ValidateOpAMPServerURL(resolvedOpAMPURL); err != nil {
 			return usageError(stderr, flags, err.Error())
 		}
 	}
 	if *opampCredentialSource != "" && *opampCredentialSource != string(opampdomain.CredentialSourceFleet) {
 		return usageError(stderr, flags, "--opamp-credential-source must be fleet")
 	}
-	resolvedOpAMPURL := strings.TrimSpace(*opampServerURL)
 	if *opampCredentialSource == string(opampdomain.CredentialSourceFleet) && resolvedOpAMPURL == "" {
 		if attempt, loadErr := newAgentFleetEnrollmentStore(agentinstallation.DefaultStatePath()).LoadAttempt(); loadErr == nil && attempt.Result != nil {
 			resolvedOpAMPURL = strings.TrimSpace(attempt.Result.OpAMPEndpoint)
@@ -89,6 +109,10 @@ func runInstall(
 		if err := agentinstallation.ValidateOpAMPServerURL(resolvedOpAMPURL); err != nil {
 			return usageError(stderr, flags, err.Error())
 		}
+	}
+	resolvedCredentialSource := opampdomain.CredentialSource(*opampCredentialSource)
+	if resolvedOpAMPURL != "" && resolvedCredentialSource == "" {
+		resolvedCredentialSource = opampdomain.CredentialSourceFleet
 	}
 
 	collectPlatform := deps.collectPlatform
@@ -117,6 +141,11 @@ func runInstall(
 
 	installAgent := deps.installAgent
 	if installAgent == nil {
+		if !tui.IsElevated() {
+			tui.PrintErrorWithHint(stderr, "install Agent", fmt.Errorf("Administrator / root privileges are required"), tui.ElevationHint())
+			return 1
+		}
+		tui.PrintStep(stdout, 1, 2, "Installing Agent binaries, Collector, Supervisor, OS service, and PATH...")
 		installAgent = agentinstallation.NewInstaller(
 			deps.downloader,
 			newAgentStateStore,
@@ -129,23 +158,33 @@ func runInstall(
 		GatewayEndpoint:  *gatewayEndpoint,
 		OTLPCAFile:       strings.TrimSpace(*otlpCAFile),
 		OpAMPServerURL:   resolvedOpAMPURL,
-		CredentialSource: opampdomain.CredentialSource(*opampCredentialSource),
+		CredentialSource: resolvedCredentialSource,
 		Environment:      strings.TrimSpace(*envName),
 		HostTags:         hostTags,
 		HealthEndpoint:   defaultHealthEndpoint,
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "install Agent: %v\n", err)
+		tui.PrintErrorWithHint(stderr, "install Agent", err, "")
 
 		return 1
 	}
 
+	if deps.installAgent == nil {
+		tui.PrintStep(stdout, 2, 2, "Agent service registered and added to system PATH.")
+	}
 	fmt.Fprintf(
 		stdout,
 		"Agent installation complete: %s\n",
 		result.ServiceName,
 	)
 	fmt.Fprintf(stdout, "Agent state path: %s\n", result.StatePath)
+	if tui.IsInteractiveTTY(stdout) {
+		tui.PrintNextSteps(stdout, []string{
+			"Open a new terminal so 'agentctl' is on PATH",
+			"Enroll this node:   agentctl enroll",
+			"Verify live health: agentctl status",
+		})
+	}
 
 	return 0
 }
