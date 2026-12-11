@@ -56,7 +56,7 @@ func runHealthReport(
 	flags.Usage = func() {
 		fmt.Fprintln(
 			stderr,
-			"usage: agentctl "+command+" [--endpoint <url>] [--state-path <path>] [--json]",
+			"usage: agentctl "+command+" [--endpoint <url>] [--state-path <path>] [--json] [--watch]",
 		)
 	}
 
@@ -75,7 +75,12 @@ func runHealthReport(
 		false,
 		"emit machine-readable JSON health and self-diagnostics",
 	)
-
+	watchMode := flags.Bool(
+		"watch",
+		false,
+		"continuously refresh status in an interactive TUI",
+	)
+	flags.BoolVar(watchMode, "w", false, "shorthand for --watch")
 	if err := parseCompatibilityFlags(flags, args); err != nil {
 		flags.Usage()
 
@@ -101,6 +106,22 @@ func runHealthReport(
 	fetchStatus := deps.fetchHealthStatus
 	if fetchStatus == nil {
 		fetchStatus = defaultFetchHealthStatus
+	}
+
+	if *watchMode && !*jsonOutput {
+		fetch := func(callCtx context.Context) (diagnostics.Report, *agenthealth.Snapshot) {
+			snap, snapErr := fetchStatus(callCtx, *endpoint)
+			var ptr *agenthealth.Snapshot
+			if snapErr == nil {
+				ptr = &snap
+			}
+			return collectSelfDiagnostics(callCtx, *statePath, *endpoint, ptr), ptr
+		}
+		if tuiErr := tui.WatchStatus(ctx, stdout, 2*time.Second, fetch, detailed); tuiErr != nil {
+			fmt.Fprintf(stderr, "watch TUI status: %v\n", tuiErr)
+			return 1
+		}
+		return 0
 	}
 
 	snapshot, err := fetchStatus(ctx, *endpoint)
@@ -129,6 +150,9 @@ func runHealthReport(
 		}
 		if tuiErr := tui.ShowStatus(stdout, report, livePtr, detailed); tuiErr != nil {
 			fmt.Fprintf(stderr, "render TUI status: %v\n", tuiErr)
+			return 1
+		}
+		if err != nil {
 			return 1
 		}
 		return 0

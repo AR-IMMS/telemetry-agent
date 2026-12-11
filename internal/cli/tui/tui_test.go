@@ -81,3 +81,41 @@ func TestEnrollWizardModelCollectsAndMasksInputs(t *testing.T) {
 		t.Fatalf("unexpected wizard result: %+v", res)
 	}
 }
+
+func TestStatusViewModelHandlesStateWarningResizeAndWatchRefresh(t *testing.T) {
+	report := diagnostics.Report{
+		AgentID:      "97e5a58d-da03-4286-aae1-6acfd93776a3",
+		StateWarning: "could not read local state (permission denied)",
+	}
+	m := NewStatusModel(report, nil, false)
+	m.WatchMode = true
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 72, Height: 24})
+	m2 := updated.(StatusViewModel)
+	if m2.Width != 70 {
+		t.Fatalf("Width = %d, want 70", m2.Width)
+	}
+	view := m2.View()
+	if !strings.Contains(view, "LOCAL STATE UNREADABLE") {
+		t.Fatalf("expected LOCAL STATE UNREADABLE badge:\n%s", view)
+	}
+	if !strings.Contains(view, "r: refresh") {
+		t.Fatalf("expected watch hint in WatchMode:\n%s", view)
+	}
+
+	nextReport := diagnostics.Report{
+		AgentID: report.AgentID,
+		Fleet:   diagnostics.ProbeResult{Endpoint: "wss://fleet.example/v1/opamp", Reachable: true, LatencyMS: 8},
+	}
+	updated, _ = m2.Update(refreshMsg{report: nextReport, live: &agenthealth.Snapshot{Status: agenthealth.StatusHealthy}})
+	m3 := updated.(StatusViewModel)
+	if !strings.Contains(m3.View(), "FLEET CONNECTED") {
+		t.Fatalf("expected FLEET CONNECTED after refreshMsg:\n%s", m3.View())
+	}
+}
+
+func TestNoColorDisablesANSI(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	if !NoColorEnabled() {
+		t.Fatal("expected NoColorEnabled() = true when NO_COLOR=1")
+	}
+}

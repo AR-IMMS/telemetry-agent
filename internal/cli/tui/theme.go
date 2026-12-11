@@ -62,10 +62,21 @@ var (
 			Italic(true)
 )
 
+// NoColorEnabled reports whether the environment disables ANSI color output.
+func NoColorEnabled() bool {
+	if _, ok := os.LookupEnv("NO_COLOR"); ok && os.Getenv("NO_COLOR") != "" {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("TERM")), "dumb")
+}
+
 // IsInteractiveTTY reports whether w is backed by a terminal device.
 func IsInteractiveTTY(w io.Writer) bool {
 	file, ok := w.(*os.File)
 	if !ok || file == nil {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("TERM")), "dumb") {
 		return false
 	}
 	fd := file.Fd()
