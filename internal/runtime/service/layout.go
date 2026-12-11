@@ -23,6 +23,7 @@ type Layout struct {
 	CollectorConfigurationPath  string
 	SupervisorConfigurationPath string
 	SupervisorStateDirectory    string
+	CollectorStorageDirectory   string
 	StatePath                   string
 	ServiceName                 string
 }
@@ -43,6 +44,7 @@ func DefaultLayout(platform identity.PlatformInfo) (Layout, error) {
 			CollectorConfigurationPath:  "/var/lib/ar-imms/telemetry-agent/collector.yaml",
 			SupervisorConfigurationPath: "/var/lib/ar-imms/telemetry-agent/credentials/opamp-supervisor.yaml",
 			SupervisorStateDirectory:    "/var/lib/ar-imms/telemetry-agent/credentials/opamp-supervisor-state",
+			CollectorStorageDirectory:   "/var/lib/ar-imms/telemetry-agent/collector-storage",
 			StatePath:                   "/var/lib/ar-imms/telemetry-agent/state.db",
 			ServiceName:                 DefaultAgentServiceName,
 		}, nil
@@ -58,6 +60,7 @@ func DefaultLayout(platform identity.PlatformInfo) (Layout, error) {
 			CollectorConfigurationPath:  `C:\ProgramData\AR-IMMS\Telemetry Agent\collector.yaml`,
 			SupervisorConfigurationPath: `C:\ProgramData\AR-IMMS\Telemetry Agent\credentials\opamp-supervisor.yaml`,
 			SupervisorStateDirectory:    `C:\ProgramData\AR-IMMS\Telemetry Agent\credentials\opamp-supervisor-state`,
+			CollectorStorageDirectory:   `C:\ProgramData\AR-IMMS\Telemetry Agent\collector-storage`,
 			StatePath:                   `C:\ProgramData\AR-IMMS\Telemetry Agent\state.db`,
 			ServiceName:                 DefaultAgentServiceName,
 		}, nil
