@@ -73,6 +73,9 @@ func runEnrollment(
 			}
 			*fleetOrigin = wizardResult.FleetOrigin
 			wizardToken = wizardResult.InvitationToken
+			if strings.TrimSpace(*fleetCAFile) == "" && wizardResult.FleetCAFile != "" {
+				*fleetCAFile = wizardResult.FleetCAFile
+			}
 			wizardEnv = wizardResult.Environment
 			wizardHostTags = wizardResult.HostTags
 		} else {

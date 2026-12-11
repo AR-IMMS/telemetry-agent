@@ -65,6 +65,18 @@ func TestEnrollWizardModelCollectsAndMasksInputs(t *testing.T) {
 		t.Fatalf("invitation token must be masked in View()")
 	}
 	pressEnter()
+	// Step 3: Fleet CA file (with cursor edit + space test)
+	typeText("/etc/ar-imms/ca.pem")
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	m = next.(EnrollWizardModel)
+	if m.step != 1 {
+		t.Fatalf("Shift+Tab step = %d, want 1", m.step)
+	}
+	pressEnter() // back to step 2 (CA file)
+	pressEnter() // advance to step 3 (env)
+	typeText("wrong")
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlU})
+	m = next.(EnrollWizardModel)
 	typeText("staging")
 	pressEnter()
 	typeText("rack=r2,role=web")
@@ -76,6 +88,7 @@ func TestEnrollWizardModelCollectsAndMasksInputs(t *testing.T) {
 	res := m.Result()
 	if res.FleetOrigin != "https://fleet.example.com" ||
 		res.InvitationToken != "secret-token-123" ||
+		res.FleetCAFile != "/etc/ar-imms/ca.pem" ||
 		res.Environment != "staging" ||
 		res.HostTags["rack"] != "r2" {
 		t.Fatalf("unexpected wizard result: %+v", res)
