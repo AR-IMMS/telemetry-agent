@@ -87,6 +87,19 @@ if [[ -n "$FLEET_CA_FILE" ]]; then
 fi
 AR_IMMS_FLEET_INVITATION_TOKEN="$TOKEN" "$INSTALL_BIN" "${ENROLL_ARGS[@]}"
 
+echo "Provisioning arimms-agent system account..."
+if ! id -u arimms-agent >/dev/null 2>&1; then
+  useradd --system --no-create-home --shell /usr/sbin/nologin arimms-agent
+fi
+for grp in systemd-journal adm; do
+  if getent group "$grp" >/dev/null 2>&1; then
+    usermod -aG "$grp" arimms-agent
+  fi
+done
+if [[ -d /var/lib/ar-imms/telemetry-agent ]]; then
+  chown -R arimms-agent:arimms-agent /var/lib/ar-imms/telemetry-agent
+fi
+
 echo "Installing and starting systemd service..."
 INSTALL_ARGS=(install --opamp-credential-source fleet)
 if [[ -n "$OPAMP_URL" ]]; then
@@ -102,5 +115,11 @@ for tag in "${HOST_TAGS[@]}"; do
   INSTALL_ARGS+=(--host-tag "$tag")
 done
 "$INSTALL_BIN" "${INSTALL_ARGS[@]}"
+
+if [[ -d /var/lib/ar-imms/telemetry-agent ]]; then
+  chown -R arimms-agent:arimms-agent /var/lib/ar-imms/telemetry-agent
+  chmod 0700 /var/lib/ar-imms/telemetry-agent/credentials /var/lib/ar-imms/telemetry-agent/collector-storage 2>/dev/null || true
+  systemctl restart ar-imms-telemetry-agent
+fi
 
 echo "AR-IMMS Telemetry Agent installed and started successfully."
