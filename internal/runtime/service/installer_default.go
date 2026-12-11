@@ -36,5 +36,6 @@ func NewInstaller(
 		},
 		newStateStore: newStateStore,
 		serviceFor:    newDefaultServiceInstaller,
+		registerPath:  defaultPathRegistrar().EnsureOnPath,
 	}
 }

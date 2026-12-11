@@ -15,6 +15,7 @@ type linuxAgentRemover struct {
 	removeService   func(context.Context, string, string) error
 	removeFile      func(string) error
 	removeDirectory func(string) error
+	removeFromPath  func(string) error
 }
 
 // Remove stops the Agent service and deletes only paths recorded as Agent-owned.
@@ -137,6 +138,9 @@ func (r linuxAgentRemover) Remove(
 			dataDirectories[0],
 			err,
 		)
+	}
+	if r.removeFromPath != nil && strings.TrimSpace(installation.BinaryPath) != "" {
+		_ = r.removeFromPath(filepath.Dir(installation.BinaryPath))
 	}
 
 	return nil

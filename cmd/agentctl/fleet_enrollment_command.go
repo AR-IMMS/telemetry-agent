@@ -38,7 +38,16 @@ func runEnrollment(
 	flags := flag.NewFlagSet("enroll", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "usage: agentctl enroll [--fleet-origin <url>] [--fleet-ca-file <path>] [--state-path <path>] [--resume] [--re-enroll] [--provision-supervisor]")
+		fmt.Fprintln(stderr, "Usage: agentctl enroll [options]   [Requires Administrator / root]")
+		fmt.Fprintln(stderr, "\nEnroll this Agent installation with the Fleet Management Server.")
+		fmt.Fprintln(stderr, "Run without --fleet-origin on an interactive terminal to launch the guided wizard.")
+		fmt.Fprintln(stderr, "\nOptions:")
+		flags.PrintDefaults()
+		fmt.Fprintln(stderr, "\nExamples:")
+		fmt.Fprintln(stderr, "  agentctl enroll  # interactive guided wizard")
+		fmt.Fprintln(stderr, "  agentctl enroll --fleet-origin https://fleet.example.com:28081 --fleet-ca-file /etc/ar-imms/fleet-root.crt --provision-supervisor")
+		fmt.Fprintln(stderr, "  agentctl enroll --resume     # recover interrupted enrollment")
+		fmt.Fprintln(stderr, "  agentctl enroll --re-enroll  # replace revoked/expired credentials")
 	}
 
 	fleetOrigin := flags.String("fleet-origin", "", "Fleet Management Server base URL")
@@ -49,8 +58,7 @@ func runEnrollment(
 	provisionSupervisor := flags.Bool("provision-supervisor", false, "provision the OpAMP Supervisor with the enrolled Fleet endpoint")
 
 	if err := parseCompatibilityFlags(flags, args); err != nil {
-		flags.Usage()
-		return 2
+		return handleFlagParseError(err)
 	}
 	if flags.NArg() != 0 {
 		return usageError(stderr, flags, "enroll does not accept positional arguments")
@@ -73,6 +81,9 @@ func runEnrollment(
 			}
 			*fleetOrigin = wizardResult.FleetOrigin
 			wizardToken = wizardResult.InvitationToken
+			if strings.TrimSpace(*fleetCAFile) == "" && wizardResult.FleetCAFile != "" {
+				*fleetCAFile = wizardResult.FleetCAFile
+			}
 			wizardEnv = wizardResult.Environment
 			wizardHostTags = wizardResult.HostTags
 		} else {
@@ -108,7 +119,7 @@ func runEnrollment(
 	}
 	result, err := enrollFleet(ctx, *statePath, strings.TrimSpace(*fleetOrigin), invitationToken, strings.TrimSpace(*fleetCAFile), *resume, *reEnroll)
 	if err != nil {
-		fmt.Fprintf(stderr, "Fleet enrollment failed: %v\n", err)
+		tui.PrintErrorWithHint(stderr, "Fleet enrollment failed", err, "")
 		return 1
 	}
 
@@ -138,6 +149,12 @@ func runEnrollment(
 	}
 
 	fmt.Fprintf(stdout, "Fleet enrollment complete: agent_id=%s node_id=%s credential_id=%s\n", result.AgentID, result.NodeID, result.CredentialID)
+	if tui.IsInteractiveTTY(stdout) {
+		tui.PrintNextSteps(stdout, []string{
+			"Verify live health:     agentctl status",
+			"Manage local exporters: agentctl dependency list",
+		})
+	}
 	return 0
 }
 

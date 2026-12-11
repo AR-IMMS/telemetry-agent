@@ -61,3 +61,34 @@ func Open(ctx context.Context, path string, initialize func(*sql.DB) error) (*sq
 	}
 	return db, nil
 }
+
+// OpenReadOnly opens an existing SQLite database in read-only mode without
+// creating directories, modifying journal modes, or running write migrations.
+// Returns os.ErrNotExist when the database file does not exist.
+func OpenReadOnly(ctx context.Context, path string) (*sql.DB, error) {
+	if ctx == nil {
+		return nil, fmt.Errorf("SQLite open context is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return nil, fmt.Errorf("SQLite database path is required")
+	}
+	if _, err := os.Stat(trimmed); err != nil {
+		return nil, err
+	}
+	dsn := "file:" + filepath.ToSlash(trimmed) +
+		"?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(ON)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open Agent SQLite database read-only: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	if err := db.PingContext(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("connect to Agent SQLite database read-only: %w", err)
+	}
+	return db, nil
+}

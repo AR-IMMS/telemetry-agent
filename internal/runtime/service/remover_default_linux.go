@@ -26,5 +26,6 @@ func newDefaultRemover(
 		removeService:   serviceRemover.Remove,
 		removeFile:      os.Remove,
 		removeDirectory: os.RemoveAll,
+		removeFromPath:  defaultPathRegistrar().RemoveFromPath,
 	}, nil
 }

@@ -29,8 +29,23 @@ Commands:
 func parseDependencyInstallArguments(
 	args []string,
 ) ([]string, string, error) {
+	names, statePath, _, err := parseDependencyArguments(args, false)
+	return names, statePath, err
+}
+
+func parseDependencyLifecycleArguments(
+	args []string,
+) ([]string, string, bool, error) {
+	return parseDependencyArguments(args, true)
+}
+
+func parseDependencyArguments(
+	args []string,
+	allowYes bool,
+) ([]string, string, bool, error) {
 	statePath := agentservice.DefaultStatePath()
 	names := make([]string, 0, 1)
+	assumeYes := false
 
 	for index := 0; index < len(args); index++ {
 		argument := args[index]
@@ -38,7 +53,7 @@ func parseDependencyInstallArguments(
 		switch {
 		case argument == "--state-path":
 			if index+1 == len(args) {
-				return nil, "", fmt.Errorf(
+				return nil, "", false, fmt.Errorf(
 					"--state-path requires a value",
 				)
 			}
@@ -52,8 +67,11 @@ func parseDependencyInstallArguments(
 				"--state-path=",
 			)
 
+		case allowYes && (argument == "--yes" || argument == "-y"):
+			assumeYes = true
+
 		case strings.HasPrefix(argument, "-"):
-			return nil, "", fmt.Errorf(
+			return nil, "", false, fmt.Errorf(
 				"unknown dependency install option %q",
 				argument,
 			)
@@ -64,14 +82,13 @@ func parseDependencyInstallArguments(
 	}
 
 	if strings.TrimSpace(statePath) == "" {
-		return nil, "", fmt.Errorf(
+		return nil, "", false, fmt.Errorf(
 			"--state-path must not be empty",
 		)
 	}
 
-	return names, statePath, nil
+	return names, statePath, assumeYes, nil
 }
-
 func runDependency(ctx context.Context, args []string, stdout io.Writer, stderr io.Writer, deps dependencies) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "usage error: dependency command is required")

@@ -54,10 +54,15 @@ func runHealthReport(
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() {
-		fmt.Fprintln(
-			stderr,
-			"usage: agentctl "+command+" [--endpoint <url>] [--state-path <path>] [--json]",
-		)
+		fmt.Fprintf(stderr, "Usage: agentctl %s [options]\n\n", command)
+		if detailed {
+			fmt.Fprintln(stderr, "Deep diagnostics with component evidence and remediation hints.")
+		} else {
+			fmt.Fprintln(stderr, "Quick Agent, Fleet, Gateway, and Collector health summary.")
+		}
+		fmt.Fprintln(stderr, "\nOptions:")
+		flags.PrintDefaults()
+		fmt.Fprintf(stderr, "\nExamples:\n  agentctl %s\n  agentctl %s --watch\n  agentctl %s --json\n", command, command, command)
 	}
 
 	endpoint := flags.String(
@@ -75,11 +80,14 @@ func runHealthReport(
 		false,
 		"emit machine-readable JSON health and self-diagnostics",
 	)
-
+	watchMode := flags.Bool(
+		"watch",
+		false,
+		"continuously refresh status in an interactive TUI",
+	)
+	flags.BoolVar(watchMode, "w", false, "shorthand for --watch")
 	if err := parseCompatibilityFlags(flags, args); err != nil {
-		flags.Usage()
-
-		return 2
+		return handleFlagParseError(err)
 	}
 	if flags.NArg() != 0 {
 		fmt.Fprintln(
@@ -103,13 +111,29 @@ func runHealthReport(
 		fetchStatus = defaultFetchHealthStatus
 	}
 
+	if *watchMode && !*jsonOutput {
+		fetch := func(callCtx context.Context) (diagnostics.Report, *agenthealth.Snapshot) {
+			snap, snapErr := fetchStatus(callCtx, *endpoint)
+			var ptr *agenthealth.Snapshot
+			if snapErr == nil {
+				ptr = &snap
+			}
+			return collectSelfDiagnostics(callCtx, *statePath, *endpoint, ptr), ptr
+		}
+		if tuiErr := tui.WatchStatus(ctx, stdout, 2*time.Second, fetch, detailed); tuiErr != nil {
+			fmt.Fprintf(stderr, "watch TUI status: %v\n", tuiErr)
+			return 1
+		}
+		return 0
+	}
+
 	snapshot, err := fetchStatus(ctx, *endpoint)
 	if *jsonOutput || tui.IsInteractiveTTY(stdout) {
 		var livePtr *agenthealth.Snapshot
 		if err == nil {
 			livePtr = &snapshot
 		}
-		report := collectSelfDiagnostics(ctx, *statePath, *endpoint)
+		report := collectSelfDiagnostics(ctx, *statePath, *endpoint, livePtr)
 		if *jsonOutput {
 			enc := json.NewEncoder(stdout)
 			enc.SetIndent("", "  ")
@@ -129,6 +153,9 @@ func runHealthReport(
 		}
 		if tuiErr := tui.ShowStatus(stdout, report, livePtr, detailed); tuiErr != nil {
 			fmt.Fprintf(stderr, "render TUI status: %v\n", tuiErr)
+			return 1
+		}
+		if err != nil {
 			return 1
 		}
 		return 0
@@ -156,11 +183,14 @@ func safeHealthError(err error) string {
 	return statusErrorCategory(err)
 }
 
-func collectSelfDiagnostics(ctx context.Context, statePath, healthEndpoint string) diagnostics.Report {
+func collectSelfDiagnostics(ctx context.Context, statePath, healthEndpoint string, live *agenthealth.Snapshot) diagnostics.Report {
 	cfg := diagnostics.Config{
 		CollectorHealthURL: healthEndpoint,
 		NATSConfigured:     strings.TrimSpace(os.Getenv(operationsURLEnv)) != "",
 		SignatureEnforced:  strings.TrimSpace(os.Getenv(operationsSignatureSecretRefEnv)) != "",
+	}
+	if live != nil && live.EnvironmentEvidence != nil {
+		cfg.AgentID = strings.TrimSpace(live.EnvironmentEvidence.AgentID)
 	}
 	if st, err := newAgentStateStore(statePath).Load(); err == nil {
 		cfg.FleetEndpoint = st.Supervisor.OpAMPServerURL
@@ -173,8 +203,12 @@ func collectSelfDiagnostics(ctx context.Context, statePath, healthEndpoint strin
 		cfg.SupervisorConfigPath = st.Supervisor.ConfigurationPath
 		cfg.GatewayEndpoint = st.Collector.GatewayEndpoint
 		cfg.CollectorBinaryPath = st.Collector.BinaryPath
-		if st.Installation != nil {
-			cfg.AgentID = st.Installation.ServiceName
+	} else if !errors.Is(err, os.ErrNotExist) {
+		cfg.StateWarning = fmt.Sprintf("could not read local state (%v)", err)
+	}
+	if cfg.AgentID == "" {
+		if id, err := newAgentSQLiteStore(statePath).LoadInstallationID(); err == nil && id != "" {
+			cfg.AgentID = id
 		}
 	}
 	return diagnostics.Run(ctx, cfg)
@@ -198,20 +232,46 @@ func statusErrorCategory(err error) string {
 	return "request_failed"
 }
 
+func isPrunedLegacyComponent(component agenthealth.Component) bool {
+	switch component {
+	case agenthealth.ComponentCoreConnectivity,
+		agenthealth.ComponentInventory,
+		agenthealth.ComponentMonitoring:
+		return true
+	default:
+		return false
+	}
+}
+
+func writeEnvironmentSummary(output io.Writer, snapshot agenthealth.Snapshot) {
+	env := snapshot.EnvironmentEvidence
+	if env == nil {
+		return
+	}
+	if strings.TrimSpace(env.AgentID) != "" {
+		fmt.Fprintf(output, "Agent ID: %s\n", env.AgentID)
+	}
+	if strings.TrimSpace(env.Hostname) != "" {
+		fmt.Fprintf(output, "Host: %s (%s/%s)\n", env.Hostname, env.OS, env.Architecture)
+	}
+	if strings.TrimSpace(env.CollectorVersion) != "" || strings.TrimSpace(env.SupervisorVersion) != "" {
+		fmt.Fprintf(output, "Versions: collector=%s supervisor=%s\n", env.CollectorVersion, env.SupervisorVersion)
+	}
+}
+
 func writeStatusSummary(output io.Writer, snapshot agenthealth.Snapshot) {
 	fmt.Fprintf(output, "Agent health: %s\n", snapshot.Status)
+	writeEnvironmentSummary(output, snapshot)
 	fmt.Fprintf(output, "Collector state: %s\n", snapshot.CollectorState)
-	fmt.Fprintf(output, "Configuration generations: desired=%d activated=%d applied=%d\n", snapshot.DesiredGeneration, snapshot.ActivatedGeneration, snapshot.AppliedGeneration)
-	fmt.Fprintf(output, "Pending dependency teardowns: %d\n", snapshot.PendingTeardowns)
-	fmt.Fprintln(output, "Status scope: Collector/configuration runtime readiness (legacy projection)")
-	writeSummaryComponent(output, snapshot.Assessment, agenthealth.ComponentAgentRuntime)
-	assessmentState := snapshot.Assessment.State
-	if assessmentState == "" {
-		assessmentState = agenthealth.EvidenceUnknown
+	if snapshot.DesiredGeneration > 0 || snapshot.ActivatedGeneration > 0 || snapshot.AppliedGeneration > 0 {
+		fmt.Fprintf(output, "Configuration generations: desired=%d activated=%d applied=%d\n", snapshot.DesiredGeneration, snapshot.ActivatedGeneration, snapshot.AppliedGeneration)
 	}
-	fmt.Fprintf(output, "Evidence assessment: %s\n", assessmentState)
+	if snapshot.PendingTeardowns > 0 {
+		fmt.Fprintf(output, "Pending dependency teardowns: %d\n", snapshot.PendingTeardowns)
+	}
+	writeSummaryComponent(output, snapshot.Assessment, agenthealth.ComponentAgentRuntime)
+	writeSummaryComponent(output, snapshot.Assessment, agenthealth.ComponentSupervisor)
 	writeSummaryComponent(output, snapshot.Assessment, agenthealth.ComponentCollector)
-	writeSummaryComponent(output, snapshot.Assessment, agenthealth.ComponentConfiguration)
 	writeSummaryComponent(output, snapshot.Assessment, agenthealth.ComponentTelemetryDelivery)
 	if snapshot.LastError != "" {
 		fmt.Fprintf(output, "Last error: %s\n", snapshot.LastError)
@@ -238,8 +298,7 @@ func writeDoctorSnapshot(output io.Writer, snapshot agenthealth.Snapshot) {
 		assessmentState = agenthealth.EvidenceUnknown
 	}
 	fmt.Fprintf(output, "Agent health: %s\n", snapshot.Status)
-	fmt.Fprintln(output, "Status scope: Collector/configuration runtime readiness (legacy projection)")
-	writeSummaryComponent(output, snapshot.Assessment, agenthealth.ComponentAgentRuntime)
+	writeEnvironmentSummary(output, snapshot)
 	fmt.Fprintf(output, "Evidence assessment: %s\n", assessmentState)
 	if snapshot.Assessment.GeneratedAt.IsZero() {
 		fmt.Fprintln(output, "Assessment generated: unknown")
@@ -247,10 +306,17 @@ func writeDoctorSnapshot(output io.Writer, snapshot agenthealth.Snapshot) {
 		fmt.Fprintf(output, "Assessment generated: %s\n", snapshot.Assessment.GeneratedAt.UTC().Format(time.RFC3339Nano))
 	}
 	fmt.Fprintf(output, "Collector runtime state: %s\n", snapshot.CollectorState)
-	fmt.Fprintf(output, "Configuration generations: desired=%d activated=%d applied=%d\n", snapshot.DesiredGeneration, snapshot.ActivatedGeneration, snapshot.AppliedGeneration)
-	fmt.Fprintf(output, "Pending dependency teardowns: %d\n", snapshot.PendingTeardowns)
+	if snapshot.DesiredGeneration > 0 || snapshot.ActivatedGeneration > 0 || snapshot.AppliedGeneration > 0 {
+		fmt.Fprintf(output, "Configuration generations: desired=%d activated=%d applied=%d\n", snapshot.DesiredGeneration, snapshot.ActivatedGeneration, snapshot.AppliedGeneration)
+	}
+	if snapshot.PendingTeardowns > 0 {
+		fmt.Fprintf(output, "Pending dependency teardowns: %d\n", snapshot.PendingTeardowns)
+	}
 	fmt.Fprintln(output, "Component evidence:")
 	for _, evidence := range snapshot.Assessment.Components {
+		if isPrunedLegacyComponent(evidence.Component) {
+			continue
+		}
 		fmt.Fprintf(output, "  %s: state=%s freshness=%s completeness=%s", evidence.Component, evidence.State, evidence.Freshness, evidence.Completeness)
 		if evidence.ObservedAt != nil {
 			fmt.Fprintf(output, " observed_at=%s", evidence.ObservedAt.UTC().Format(time.RFC3339Nano))

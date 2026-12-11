@@ -4,13 +4,13 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"io"
-	"os"
-	"strings"
-
+	"github.com/ar-imms/telemetry-agent/internal/cli/tui"
 	identity "github.com/ar-imms/telemetry-agent/internal/identity/host"
 	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
 	agentinstallation "github.com/ar-imms/telemetry-agent/internal/runtime/service"
+	"io"
+	"os"
+	"strings"
 )
 
 func runInstall(
@@ -23,11 +23,14 @@ func runInstall(
 	flags := flag.NewFlagSet("install", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() {
-		fmt.Fprintln(
-			stderr,
-			"usage: agentctl install --opamp-server-url <wss://host/path> [--opamp-credential-source fleet] [--gateway-endpoint <host:port>] [--otlp-ca-file <path>] [--env <name>] [--host-tag key=value]",
-		)
-		_, _ = fmt.Fprintln(stderr, "remote OpAMP endpoints require --opamp-credential-source=fleet; existing installs preserve their persisted endpoint when omitted")
+		fmt.Fprintln(stderr, "Usage: agentctl install [options]   [Requires Administrator / root]")
+		fmt.Fprintln(stderr, "\nInstall binaries, register the OS service, and add agentctl to system PATH.")
+		fmt.Fprintln(stderr, "Run without --opamp-server-url on an interactive terminal to launch the guided wizard.")
+		fmt.Fprintln(stderr, "\nOptions:")
+		flags.PrintDefaults()
+		fmt.Fprintln(stderr, "\nExamples:")
+		fmt.Fprintln(stderr, "  agentctl install  # interactive guided wizard")
+		fmt.Fprintln(stderr, "  agentctl install --opamp-server-url wss://fleet.example.com:28082/v1/opamp --gateway-endpoint gateway.example.com:4318 --env prod")
 	}
 
 	gatewayEndpoint := flags.String(
@@ -47,9 +50,7 @@ func runInstall(
 	flags.Var(&hostTagFlags, "host-tag", "host tag key=value for Fleet policy matching (repeatable)")
 
 	if err := parseCompatibilityFlags(flags, args); err != nil {
-		flags.Usage()
-
-		return 2
+		return handleFlagParseError(err)
 	}
 	if flags.NArg() != 0 {
 		return usageError(
@@ -69,15 +70,35 @@ func runInstall(
 			"--gateway-endpoint must not be empty",
 		)
 	}
-	if strings.TrimSpace(*opampServerURL) != "" {
-		if err := agentinstallation.ValidateOpAMPServerURL(*opampServerURL); err != nil {
+	resolvedOpAMPURL := strings.TrimSpace(*opampServerURL)
+	if resolvedOpAMPURL == "" && *opampCredentialSource == "" && tui.IsInteractiveTTY(stdout) {
+		wizardResult, wizardErr := tui.RunInstallWizard(os.Stdin, stdout, *gatewayEndpoint)
+		if wizardErr != nil {
+			fmt.Fprintf(stderr, "Agent installation cancelled: %v\n", wizardErr)
+			return 1
+		}
+		resolvedOpAMPURL = wizardResult.OpAMPServerURL
+		if wizardResult.GatewayEndpoint != "" {
+			*gatewayEndpoint = wizardResult.GatewayEndpoint
+		}
+		if strings.TrimSpace(*otlpCAFile) == "" && wizardResult.OTLPCAFile != "" {
+			*otlpCAFile = wizardResult.OTLPCAFile
+		}
+		if strings.TrimSpace(*envName) == "" && wizardResult.Environment != "" {
+			*envName = wizardResult.Environment
+		}
+		if len(hostTags) == 0 && len(wizardResult.HostTags) > 0 {
+			hostTags = wizardResult.HostTags
+		}
+	}
+	if resolvedOpAMPURL != "" {
+		if err := agentinstallation.ValidateOpAMPServerURL(resolvedOpAMPURL); err != nil {
 			return usageError(stderr, flags, err.Error())
 		}
 	}
 	if *opampCredentialSource != "" && *opampCredentialSource != string(opampdomain.CredentialSourceFleet) {
 		return usageError(stderr, flags, "--opamp-credential-source must be fleet")
 	}
-	resolvedOpAMPURL := strings.TrimSpace(*opampServerURL)
 	if *opampCredentialSource == string(opampdomain.CredentialSourceFleet) && resolvedOpAMPURL == "" {
 		if attempt, loadErr := newAgentFleetEnrollmentStore(agentinstallation.DefaultStatePath()).LoadAttempt(); loadErr == nil && attempt.Result != nil {
 			resolvedOpAMPURL = strings.TrimSpace(attempt.Result.OpAMPEndpoint)
@@ -88,6 +109,10 @@ func runInstall(
 		if err := agentinstallation.ValidateOpAMPServerURL(resolvedOpAMPURL); err != nil {
 			return usageError(stderr, flags, err.Error())
 		}
+	}
+	resolvedCredentialSource := opampdomain.CredentialSource(*opampCredentialSource)
+	if resolvedOpAMPURL != "" && resolvedCredentialSource == "" {
+		resolvedCredentialSource = opampdomain.CredentialSourceFleet
 	}
 
 	collectPlatform := deps.collectPlatform
@@ -116,6 +141,11 @@ func runInstall(
 
 	installAgent := deps.installAgent
 	if installAgent == nil {
+		if !tui.IsElevated() {
+			tui.PrintErrorWithHint(stderr, "install Agent", fmt.Errorf("Administrator / root privileges are required"), tui.ElevationHint())
+			return 1
+		}
+		tui.PrintStep(stdout, 1, 2, "Installing Agent binaries, Collector, Supervisor, OS service, and PATH...")
 		installAgent = agentinstallation.NewInstaller(
 			deps.downloader,
 			newAgentStateStore,
@@ -128,23 +158,33 @@ func runInstall(
 		GatewayEndpoint:  *gatewayEndpoint,
 		OTLPCAFile:       strings.TrimSpace(*otlpCAFile),
 		OpAMPServerURL:   resolvedOpAMPURL,
-		CredentialSource: opampdomain.CredentialSource(*opampCredentialSource),
+		CredentialSource: resolvedCredentialSource,
 		Environment:      strings.TrimSpace(*envName),
 		HostTags:         hostTags,
 		HealthEndpoint:   defaultHealthEndpoint,
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "install Agent: %v\n", err)
+		tui.PrintErrorWithHint(stderr, "install Agent", err, "")
 
 		return 1
 	}
 
+	if deps.installAgent == nil {
+		tui.PrintStep(stdout, 2, 2, "Agent service registered and added to system PATH.")
+	}
 	fmt.Fprintf(
 		stdout,
 		"Agent installation complete: %s\n",
 		result.ServiceName,
 	)
 	fmt.Fprintf(stdout, "Agent state path: %s\n", result.StatePath)
+	if tui.IsInteractiveTTY(stdout) {
+		tui.PrintNextSteps(stdout, []string{
+			"Open a new terminal so 'agentctl' is on PATH",
+			"Enroll this node:   agentctl enroll",
+			"Verify live health: agentctl status",
+		})
+	}
 
 	return 0
 }
@@ -159,10 +199,14 @@ func runUninstall(
 	flags := flag.NewFlagSet("uninstall", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() {
-		fmt.Fprintln(
-			stderr,
-			"usage: agentctl uninstall [--state-path <path>] [--timeout <duration>] [--purge]",
-		)
+		fmt.Fprintln(stderr, "Usage: agentctl uninstall [options]   [Requires Administrator / root]")
+		fmt.Fprintln(stderr, "\nStop and remove the Agent service, binaries, and PATH entry.")
+		fmt.Fprintln(stderr, "Without --purge, state.db and credentials are preserved. With --purge, all local data is permanently deleted.")
+		fmt.Fprintln(stderr, "\nOptions:")
+		flags.PrintDefaults()
+		fmt.Fprintln(stderr, "\nExamples:")
+		fmt.Fprintln(stderr, "  agentctl uninstall")
+		fmt.Fprintln(stderr, "  agentctl uninstall --purge --yes")
 	}
 
 	statePath := flags.String(
@@ -180,11 +224,15 @@ func runUninstall(
 		false,
 		"remove persisted state database, mTLS certificates, and credentials",
 	)
+	assumeYes := flags.Bool(
+		"yes",
+		false,
+		"skip interactive confirmation prompt",
+	)
+	flags.BoolVar(assumeYes, "y", false, "shorthand for --yes")
 
 	if err := parseCompatibilityFlags(flags, args); err != nil {
-		flags.Usage()
-
-		return 2
+		return handleFlagParseError(err)
 	}
 	if flags.NArg() != 0 {
 		return usageError(
@@ -215,6 +263,28 @@ func runUninstall(
 		return 1
 	}
 
+	if !*assumeYes && tui.IsInteractiveTTY(stdout) {
+		title := "Uninstall AR-IMMS Telemetry Agent"
+		impacts := []string{
+			"Stops and removes OS service 'ar-imms-telemetry-agent'",
+			"Removes installed agentctl, Collector, and Supervisor binaries",
+			"Removes agentctl from system PATH",
+		}
+		requireWord := ""
+		if *purge {
+			title = "PURGE AR-IMMS Telemetry Agent (Permanent Data Deletion)"
+			impacts = append(impacts, fmt.Sprintf("PERMANENTLY DELETES state.db, enrollment credentials, and certificates under %s", *statePath))
+			requireWord = "yes"
+		} else {
+			impacts = append(impacts, fmt.Sprintf("Preserves state.db and credentials at %s (pass --purge to wipe them)", *statePath))
+		}
+		confirmed, confirmErr := tui.ConfirmAction(os.Stdin, stdout, title, impacts, requireWord)
+		if confirmErr != nil || !confirmed {
+			fmt.Fprintln(stdout, "Uninstall cancelled.")
+			return 0
+		}
+	}
+
 	var supervisorStateDir string
 	if *purge {
 		if st, loadErr := newAgentStateStore(*statePath).Load(); loadErr == nil {
@@ -223,7 +293,7 @@ func runUninstall(
 	}
 
 	if err := uninstallAgent(ctx, *statePath, *timeout); err != nil {
-		fmt.Fprintf(stderr, "uninstall Agent: %v\n", err)
+		tui.PrintErrorWithHint(stderr, "uninstall Agent", err, "")
 
 		return 1
 	}

@@ -35,6 +35,7 @@ type Config struct {
 	CollectorHealthURL   string
 	NATSConfigured       bool
 	SignatureEnforced    bool
+	StateWarning         string
 	Now                  func() time.Time
 }
 
@@ -75,17 +76,18 @@ type OperationsStatus struct {
 
 // Report is the structured self-diagnostic output for status/doctor/TUI.
 type Report struct {
-	CheckedAt   time.Time         `json:"checked_at"`
-	AgentID     string            `json:"agent_id,omitempty"`
-	Environment string            `json:"environment,omitempty"`
-	HostTags    map[string]string `json:"host_tags,omitempty"`
-	Fleet       ProbeResult       `json:"fleet"`
-	Certificate CertStatus        `json:"certificate"`
-	ServerCA    *CertStatus       `json:"server_ca,omitempty"`
-	Gateway     ProbeResult       `json:"gateway"`
-	Supervisor  RuntimeStatus     `json:"supervisor"`
-	Collector   RuntimeStatus     `json:"collector"`
-	Operations  OperationsStatus  `json:"operations"`
+	CheckedAt    time.Time         `json:"checked_at"`
+	AgentID      string            `json:"agent_id,omitempty"`
+	Environment  string            `json:"environment,omitempty"`
+	HostTags     map[string]string `json:"host_tags,omitempty"`
+	Fleet        ProbeResult       `json:"fleet"`
+	Certificate  CertStatus        `json:"certificate"`
+	ServerCA     *CertStatus       `json:"server_ca,omitempty"`
+	Gateway      ProbeResult       `json:"gateway"`
+	Supervisor   RuntimeStatus     `json:"supervisor"`
+	Collector    RuntimeStatus     `json:"collector"`
+	Operations   OperationsStatus  `json:"operations"`
+	StateWarning string            `json:"state_warning,omitempty"`
 }
 
 // Run executes bounded self-diagnostics without mutating Agent state.
@@ -117,6 +119,7 @@ func Run(ctx context.Context, cfg Config) Report {
 			NATSConfigured:    cfg.NATSConfigured,
 			SignatureEnforced: cfg.SignatureEnforced,
 		},
+		StateWarning: strings.TrimSpace(cfg.StateWarning),
 	}
 	if strings.TrimSpace(cfg.ServerCAFile) != "" {
 		caStatus := InspectPEMCertificate(cfg.ServerCAFile, now)

@@ -13,6 +13,7 @@ type windowsAgentRemover struct {
 	removeService   func(context.Context, string) error
 	removeFile      func(string) error
 	removeDirectory func(string) error
+	removeFromPath  func(string) error
 }
 
 // Remove stops the Agent service and deletes only paths recorded as Agent-owned.
@@ -114,6 +115,13 @@ func (r windowsAgentRemover) Remove(
 			dataDirectories[0],
 			err,
 		)
+	}
+	if r.removeFromPath != nil && strings.TrimSpace(installation.BinaryPath) != "" {
+		installDir := installation.BinaryPath
+		if idx := strings.LastIndexAny(installDir, `/\`); idx > 0 {
+			installDir = installDir[:idx]
+		}
+		_ = r.removeFromPath(installDir)
 	}
 
 	return nil
