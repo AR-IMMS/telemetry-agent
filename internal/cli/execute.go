@@ -59,7 +59,7 @@ func newRootCommand(dispatch Dispatch, stdout, stderr io.Writer, rootHelp func(i
 	})
 
 	for _, name := range []string{
-		"run", "enroll", "install", "uninstall",
+		"run", "enroll", "install", "uninstall", "logs", "version",
 	} {
 		root.AddCommand(newLegacyCommand(name, false, dispatch, exitCode))
 	}

@@ -49,8 +49,7 @@ func runEnrollment(
 	provisionSupervisor := flags.Bool("provision-supervisor", false, "provision the OpAMP Supervisor with the enrolled Fleet endpoint")
 
 	if err := parseCompatibilityFlags(flags, args); err != nil {
-		flags.Usage()
-		return 2
+		return handleFlagParseError(err)
 	}
 	if flags.NArg() != 0 {
 		return usageError(stderr, flags, "enroll does not accept positional arguments")

@@ -44,9 +44,7 @@ func runCollector(
 	)
 
 	if err := parseCompatibilityFlags(flags, args); err != nil {
-		flags.Usage()
-
-		return 2
+		return handleFlagParseError(err)
 	}
 	if flags.NArg() != 0 {
 		fmt.Fprintln(

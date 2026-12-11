@@ -29,14 +29,15 @@ func writeRootHelp(output io.Writer) {
   agentctl <command> [options]
 
 Commands:
+  status      Show live Agent health (--watch for live TUI, --json for JSON).
+  doctor      Explain available health evidence and diagnostics.
+  logs        Show recent Agent service logs.
   dependency  Manage telemetry dependencies.
-  run         Run the OpenTelemetry Collector under OpAMP supervision.
-  status      Show live Agent health.
-  doctor      Explain available health evidence and unknown dimensions.
   enroll      Enroll this Agent installation with the Fleet Management Server.
-  service     Run the Windows Service dispatcher (Windows internal entrypoint).
   install     Install and start the Agent as a managed service.
   uninstall   Safely remove the Agent and its managed dependencies.
+  run         Run the OpenTelemetry Collector under OpAMP supervision.
+  version     Show Agent, Collector, and Supervisor versions.
   help        Show this help.
 `)
 }
@@ -91,10 +92,15 @@ func runLegacy(
 	case "uninstall":
 		return runUninstall(ctx, args[1:], stdout, stderr, deps)
 
+	case "logs":
+		return runLogs(ctx, args[1:], stdout, stderr)
+
+	case "version":
+		return runVersion(args[1:], stdout, stderr)
+
 	case "help":
 		writeRootHelp(stdout)
 		return 0
-
 	default:
 		fmt.Fprintf(
 			stderr,

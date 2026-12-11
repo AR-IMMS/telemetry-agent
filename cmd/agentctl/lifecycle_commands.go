@@ -47,9 +47,7 @@ func runInstall(
 	flags.Var(&hostTagFlags, "host-tag", "host tag key=value for Fleet policy matching (repeatable)")
 
 	if err := parseCompatibilityFlags(flags, args); err != nil {
-		flags.Usage()
-
-		return 2
+		return handleFlagParseError(err)
 	}
 	if flags.NArg() != 0 {
 		return usageError(
@@ -182,9 +180,7 @@ func runUninstall(
 	)
 
 	if err := parseCompatibilityFlags(flags, args); err != nil {
-		flags.Usage()
-
-		return 2
+		return handleFlagParseError(err)
 	}
 	if flags.NArg() != 0 {
 		return usageError(
