@@ -4,13 +4,13 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"io"
-	"os"
-	"strings"
-
+	"github.com/ar-imms/telemetry-agent/internal/cli/tui"
 	identity "github.com/ar-imms/telemetry-agent/internal/identity/host"
 	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
 	agentinstallation "github.com/ar-imms/telemetry-agent/internal/runtime/service"
+	"io"
+	"os"
+	"strings"
 )
 
 func runInstall(
@@ -185,6 +185,12 @@ func runUninstall(
 		false,
 		"remove persisted state database, mTLS certificates, and credentials",
 	)
+	assumeYes := flags.Bool(
+		"yes",
+		false,
+		"skip interactive confirmation prompt",
+	)
+	flags.BoolVar(assumeYes, "y", false, "shorthand for --yes")
 
 	if err := parseCompatibilityFlags(flags, args); err != nil {
 		return handleFlagParseError(err)
@@ -218,6 +224,28 @@ func runUninstall(
 		return 1
 	}
 
+	if !*assumeYes && tui.IsInteractiveTTY(stdout) {
+		title := "Uninstall AR-IMMS Telemetry Agent"
+		impacts := []string{
+			"Stops and removes OS service 'ar-imms-telemetry-agent'",
+			"Removes installed agentctl, Collector, and Supervisor binaries",
+			"Removes agentctl from system PATH",
+		}
+		requireWord := ""
+		if *purge {
+			title = "PURGE AR-IMMS Telemetry Agent (Permanent Data Deletion)"
+			impacts = append(impacts, fmt.Sprintf("PERMANENTLY DELETES state.db, enrollment credentials, and certificates under %s", *statePath))
+			requireWord = "yes"
+		} else {
+			impacts = append(impacts, fmt.Sprintf("Preserves state.db and credentials at %s (pass --purge to wipe them)", *statePath))
+		}
+		confirmed, confirmErr := tui.ConfirmAction(os.Stdin, stdout, title, impacts, requireWord)
+		if confirmErr != nil || !confirmed {
+			fmt.Fprintln(stdout, "Uninstall cancelled.")
+			return 0
+		}
+	}
+
 	var supervisorStateDir string
 	if *purge {
 		if st, loadErr := newAgentStateStore(*statePath).Load(); loadErr == nil {
@@ -226,7 +254,7 @@ func runUninstall(
 	}
 
 	if err := uninstallAgent(ctx, *statePath, *timeout); err != nil {
-		fmt.Fprintf(stderr, "uninstall Agent: %v\n", err)
+		tui.PrintErrorWithHint(stderr, "uninstall Agent", err, "")
 
 		return 1
 	}
