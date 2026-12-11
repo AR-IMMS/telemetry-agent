@@ -1,6 +1,7 @@
 package agentstate
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"sync"
@@ -83,4 +84,28 @@ func TestSQLiteStoreImportsLegacyJSONAndSerializesConcurrentUpdates(t *testing.T
 		}()
 	}
 	wg.Wait()
+}
+
+func TestSQLiteStoreLoadOpensReadOnlyWithoutRunningWriteMigrations(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "state.db")
+	writer := newTestSQLiteStore(dbPath)
+	if _, err := writer.Update(func(state *State) error {
+		state.Supervisor.OpAMPServerURL = "wss://fleet.readonly.test/v1/opamp"
+		return nil
+	}); err != nil {
+		t.Fatalf("seed state.db: %v", err)
+	}
+
+	// A reader whose schema initializer fails proves Load() uses OpenReadOnly
+	// and never attempts write migrations when state.db already exists.
+	reader := NewSQLiteStore(dbPath, func(_ *sql.DB) error {
+		return os.ErrPermission
+	})
+	got, err := reader.Load()
+	if err != nil {
+		t.Fatalf("Load() on existing DB with read-only path failed: %v", err)
+	}
+	if got.Supervisor.OpAMPServerURL != "wss://fleet.readonly.test/v1/opamp" {
+		t.Fatalf("OpAMPServerURL = %q, want wss://fleet.readonly.test/v1/opamp", got.Supervisor.OpAMPServerURL)
+	}
 }

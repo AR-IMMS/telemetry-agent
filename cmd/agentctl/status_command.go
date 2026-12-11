@@ -109,7 +109,7 @@ func runHealthReport(
 		if err == nil {
 			livePtr = &snapshot
 		}
-		report := collectSelfDiagnostics(ctx, *statePath, *endpoint)
+		report := collectSelfDiagnostics(ctx, *statePath, *endpoint, livePtr)
 		if *jsonOutput {
 			enc := json.NewEncoder(stdout)
 			enc.SetIndent("", "  ")
@@ -156,11 +156,14 @@ func safeHealthError(err error) string {
 	return statusErrorCategory(err)
 }
 
-func collectSelfDiagnostics(ctx context.Context, statePath, healthEndpoint string) diagnostics.Report {
+func collectSelfDiagnostics(ctx context.Context, statePath, healthEndpoint string, live *agenthealth.Snapshot) diagnostics.Report {
 	cfg := diagnostics.Config{
 		CollectorHealthURL: healthEndpoint,
 		NATSConfigured:     strings.TrimSpace(os.Getenv(operationsURLEnv)) != "",
 		SignatureEnforced:  strings.TrimSpace(os.Getenv(operationsSignatureSecretRefEnv)) != "",
+	}
+	if live != nil && live.EnvironmentEvidence != nil {
+		cfg.AgentID = strings.TrimSpace(live.EnvironmentEvidence.AgentID)
 	}
 	if st, err := newAgentStateStore(statePath).Load(); err == nil {
 		cfg.FleetEndpoint = st.Supervisor.OpAMPServerURL
@@ -173,8 +176,12 @@ func collectSelfDiagnostics(ctx context.Context, statePath, healthEndpoint strin
 		cfg.SupervisorConfigPath = st.Supervisor.ConfigurationPath
 		cfg.GatewayEndpoint = st.Collector.GatewayEndpoint
 		cfg.CollectorBinaryPath = st.Collector.BinaryPath
-		if st.Installation != nil {
-			cfg.AgentID = st.Installation.ServiceName
+	} else if !errors.Is(err, os.ErrNotExist) {
+		cfg.StateWarning = fmt.Sprintf("could not read local state (%v)", err)
+	}
+	if cfg.AgentID == "" {
+		if id, err := newAgentSQLiteStore(statePath).LoadInstallationID(); err == nil && id != "" {
+			cfg.AgentID = id
 		}
 	}
 	return diagnostics.Run(ctx, cfg)

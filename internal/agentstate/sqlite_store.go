@@ -51,14 +51,49 @@ func (s SQLiteStore) Save(state State) error {
 	return err
 }
 
-// Load reads the most recently committed Agent state.
+// Load reads the most recently committed Agent state. When the database file
+// already exists it opens read-only first so unprivileged status/doctor
+// commands never fail attempting write migrations on an ACL-protected store.
 func (s SQLiteStore) Load() (State, error) {
+	if strings.TrimSpace(s.path) != "" {
+		if db, err := platformsqlite.OpenReadOnly(context.Background(), s.path); err == nil {
+			state, loadErr := loadSQLiteState(db)
+			_ = db.Close()
+			if loadErr == nil {
+				return state, nil
+			}
+			if !errors.Is(loadErr, os.ErrNotExist) {
+				return State{}, loadErr
+			}
+		} else if errors.Is(err, os.ErrNotExist) {
+			if s.legacyPath == "" || s.legacyPath == s.path {
+				return State{}, fmt.Errorf("load Agent state: %w", os.ErrNotExist)
+			}
+			if _, legacyErr := os.Stat(s.legacyPath); errors.Is(legacyErr, os.ErrNotExist) {
+				return State{}, fmt.Errorf("load Agent state: %w", os.ErrNotExist)
+			}
+		}
+	}
 	db, err := s.open()
 	if err != nil {
 		return State{}, err
 	}
 	defer db.Close()
 	return loadSQLiteState(db)
+}
+
+// LoadInstallationID reads the persisted installation UUID in read-only mode.
+func (s SQLiteStore) LoadInstallationID() (string, error) {
+	db, err := platformsqlite.OpenReadOnly(context.Background(), s.path)
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	var id string
+	if err := db.QueryRow(`SELECT installation_id FROM installation_identity WHERE id = 1`).Scan(&id); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(id), nil
 }
 
 // Update serializes a state-only read-modify-write transaction.

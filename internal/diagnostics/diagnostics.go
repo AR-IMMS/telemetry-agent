@@ -35,6 +35,7 @@ type Config struct {
 	CollectorHealthURL   string
 	NATSConfigured       bool
 	SignatureEnforced    bool
+	StateWarning         string
 	Now                  func() time.Time
 }
 
@@ -85,7 +86,8 @@ type Report struct {
 	Gateway     ProbeResult       `json:"gateway"`
 	Supervisor  RuntimeStatus     `json:"supervisor"`
 	Collector   RuntimeStatus     `json:"collector"`
-	Operations  OperationsStatus  `json:"operations"`
+	Operations   OperationsStatus  `json:"operations"`
+	StateWarning string            `json:"state_warning,omitempty"`
 }
 
 // Run executes bounded self-diagnostics without mutating Agent state.
@@ -117,6 +119,7 @@ func Run(ctx context.Context, cfg Config) Report {
 			NATSConfigured:    cfg.NATSConfigured,
 			SignatureEnforced: cfg.SignatureEnforced,
 		},
+		StateWarning: strings.TrimSpace(cfg.StateWarning),
 	}
 	if strings.TrimSpace(cfg.ServerCAFile) != "" {
 		caStatus := InspectPEMCertificate(cfg.ServerCAFile, now)
