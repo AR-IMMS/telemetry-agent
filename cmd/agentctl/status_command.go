@@ -205,20 +205,46 @@ func statusErrorCategory(err error) string {
 	return "request_failed"
 }
 
+func isPrunedLegacyComponent(component agenthealth.Component) bool {
+	switch component {
+	case agenthealth.ComponentCoreConnectivity,
+		agenthealth.ComponentInventory,
+		agenthealth.ComponentMonitoring:
+		return true
+	default:
+		return false
+	}
+}
+
+func writeEnvironmentSummary(output io.Writer, snapshot agenthealth.Snapshot) {
+	env := snapshot.EnvironmentEvidence
+	if env == nil {
+		return
+	}
+	if strings.TrimSpace(env.AgentID) != "" {
+		fmt.Fprintf(output, "Agent ID: %s\n", env.AgentID)
+	}
+	if strings.TrimSpace(env.Hostname) != "" {
+		fmt.Fprintf(output, "Host: %s (%s/%s)\n", env.Hostname, env.OS, env.Architecture)
+	}
+	if strings.TrimSpace(env.CollectorVersion) != "" || strings.TrimSpace(env.SupervisorVersion) != "" {
+		fmt.Fprintf(output, "Versions: collector=%s supervisor=%s\n", env.CollectorVersion, env.SupervisorVersion)
+	}
+}
+
 func writeStatusSummary(output io.Writer, snapshot agenthealth.Snapshot) {
 	fmt.Fprintf(output, "Agent health: %s\n", snapshot.Status)
+	writeEnvironmentSummary(output, snapshot)
 	fmt.Fprintf(output, "Collector state: %s\n", snapshot.CollectorState)
-	fmt.Fprintf(output, "Configuration generations: desired=%d activated=%d applied=%d\n", snapshot.DesiredGeneration, snapshot.ActivatedGeneration, snapshot.AppliedGeneration)
-	fmt.Fprintf(output, "Pending dependency teardowns: %d\n", snapshot.PendingTeardowns)
-	fmt.Fprintln(output, "Status scope: Collector/configuration runtime readiness (legacy projection)")
-	writeSummaryComponent(output, snapshot.Assessment, agenthealth.ComponentAgentRuntime)
-	assessmentState := snapshot.Assessment.State
-	if assessmentState == "" {
-		assessmentState = agenthealth.EvidenceUnknown
+	if snapshot.DesiredGeneration > 0 || snapshot.ActivatedGeneration > 0 || snapshot.AppliedGeneration > 0 {
+		fmt.Fprintf(output, "Configuration generations: desired=%d activated=%d applied=%d\n", snapshot.DesiredGeneration, snapshot.ActivatedGeneration, snapshot.AppliedGeneration)
 	}
-	fmt.Fprintf(output, "Evidence assessment: %s\n", assessmentState)
+	if snapshot.PendingTeardowns > 0 {
+		fmt.Fprintf(output, "Pending dependency teardowns: %d\n", snapshot.PendingTeardowns)
+	}
+	writeSummaryComponent(output, snapshot.Assessment, agenthealth.ComponentAgentRuntime)
+	writeSummaryComponent(output, snapshot.Assessment, agenthealth.ComponentSupervisor)
 	writeSummaryComponent(output, snapshot.Assessment, agenthealth.ComponentCollector)
-	writeSummaryComponent(output, snapshot.Assessment, agenthealth.ComponentConfiguration)
 	writeSummaryComponent(output, snapshot.Assessment, agenthealth.ComponentTelemetryDelivery)
 	if snapshot.LastError != "" {
 		fmt.Fprintf(output, "Last error: %s\n", snapshot.LastError)
@@ -245,8 +271,7 @@ func writeDoctorSnapshot(output io.Writer, snapshot agenthealth.Snapshot) {
 		assessmentState = agenthealth.EvidenceUnknown
 	}
 	fmt.Fprintf(output, "Agent health: %s\n", snapshot.Status)
-	fmt.Fprintln(output, "Status scope: Collector/configuration runtime readiness (legacy projection)")
-	writeSummaryComponent(output, snapshot.Assessment, agenthealth.ComponentAgentRuntime)
+	writeEnvironmentSummary(output, snapshot)
 	fmt.Fprintf(output, "Evidence assessment: %s\n", assessmentState)
 	if snapshot.Assessment.GeneratedAt.IsZero() {
 		fmt.Fprintln(output, "Assessment generated: unknown")
@@ -254,10 +279,17 @@ func writeDoctorSnapshot(output io.Writer, snapshot agenthealth.Snapshot) {
 		fmt.Fprintf(output, "Assessment generated: %s\n", snapshot.Assessment.GeneratedAt.UTC().Format(time.RFC3339Nano))
 	}
 	fmt.Fprintf(output, "Collector runtime state: %s\n", snapshot.CollectorState)
-	fmt.Fprintf(output, "Configuration generations: desired=%d activated=%d applied=%d\n", snapshot.DesiredGeneration, snapshot.ActivatedGeneration, snapshot.AppliedGeneration)
-	fmt.Fprintf(output, "Pending dependency teardowns: %d\n", snapshot.PendingTeardowns)
+	if snapshot.DesiredGeneration > 0 || snapshot.ActivatedGeneration > 0 || snapshot.AppliedGeneration > 0 {
+		fmt.Fprintf(output, "Configuration generations: desired=%d activated=%d applied=%d\n", snapshot.DesiredGeneration, snapshot.ActivatedGeneration, snapshot.AppliedGeneration)
+	}
+	if snapshot.PendingTeardowns > 0 {
+		fmt.Fprintf(output, "Pending dependency teardowns: %d\n", snapshot.PendingTeardowns)
+	}
 	fmt.Fprintln(output, "Component evidence:")
 	for _, evidence := range snapshot.Assessment.Components {
+		if isPrunedLegacyComponent(evidence.Component) {
+			continue
+		}
 		fmt.Fprintf(output, "  %s: state=%s freshness=%s completeness=%s", evidence.Component, evidence.State, evidence.Freshness, evidence.Completeness)
 		if evidence.ObservedAt != nil {
 			fmt.Fprintf(output, " observed_at=%s", evidence.ObservedAt.UTC().Format(time.RFC3339Nano))

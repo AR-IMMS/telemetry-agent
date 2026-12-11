@@ -588,14 +588,10 @@ func TestRunStatusRendersLiveAgentHealth(
 		"Agent health: healthy\n" +
 		"Collector state: ready\n" +
 		"Configuration generations: desired=4 activated=4 applied=4\n" +
-		"Pending dependency teardowns: 0\n" +
-		"Status scope: Collector/configuration runtime readiness (legacy projection)\n" +
 		"agent_runtime: healthy (freshness=fresh)\n" +
-		"Evidence assessment: unknown\n" +
+		"supervisor: unknown (freshness=unknown)\n" +
 		"collector: healthy (freshness=fresh)\n" +
-		"configuration: healthy (freshness=fresh)\n" +
 		"telemetry_delivery: unknown (freshness=unknown)\n"
-
 	if stdout.String() != want {
 		t.Fatalf(
 			"status stdout = %q, want %q",
@@ -699,15 +695,12 @@ func TestRunStatusRendersLastError(
 		"Collector state: failed\n" +
 		"Configuration generations: desired=4 activated=4 applied=3\n" +
 		"Pending dependency teardowns: 1\n" +
-		"Status scope: Collector/configuration runtime readiness (legacy projection)\n" +
 		"agent_runtime: unknown (freshness=unknown)\n" +
-		"Evidence assessment: unknown\n" +
+		"supervisor: unknown (freshness=unknown)\n" +
 		"collector: unknown (freshness=unknown)\n" +
-		"configuration: unknown (freshness=unknown)\n" +
 		"telemetry_delivery: unknown (freshness=unknown)\n" +
 		"Last error: Collector exited unexpectedly\n" +
 		"Collector endpoint failure: receiver=redis endpoint=redis:6379 code=connection_failed\n"
-
 	if stdout.String() != want {
 		t.Fatalf(
 			"status stdout = %q, want %q",

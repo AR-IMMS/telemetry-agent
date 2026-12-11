@@ -32,16 +32,16 @@ func TestRunStatusSeparatesRuntimeReadinessFromDelivery(t *testing.T) {
 		"Agent health: healthy",
 		"Collector state: ready",
 		"Configuration generations: desired=4 activated=4 applied=4",
-		"Pending dependency teardowns: 0",
-		"Status scope: Collector/configuration runtime readiness (legacy projection)",
 		"agent_runtime: healthy (freshness=fresh)",
-		"Evidence assessment: unknown",
 		"collector: healthy (freshness=unknown)",
 		"telemetry_delivery: unknown (freshness=unknown)",
 	} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Fatalf("status output %q lacks %q", stdout.String(), want)
 		}
+	}
+	if strings.Contains(stdout.String(), "legacy projection") {
+		t.Fatalf("status output still leaks legacy projection wording: %s", stdout.String())
 	}
 	if strings.Contains(stdout.String(), "telemetry_delivery: healthy") {
 		t.Fatalf("status inferred delivery success from readiness: %s", stdout.String())
@@ -70,12 +70,15 @@ func TestRunDoctorExplainsUnknownAndStaleEvidence(t *testing.T) {
 	for _, want := range []string{
 		"Component evidence:",
 		"collector: state=healthy freshness=stale completeness=complete",
-		"core_connectivity: state=unknown freshness=unknown completeness=unknown reason=core_connectivity_evidence_unavailable",
+		"opamp_connectivity: state=unknown freshness=unknown completeness=unknown reason=opamp_session_evidence_unavailable",
 		"telemetry_delivery: state=unknown freshness=unknown completeness=unknown reason=backend_receipt_not_measured",
 	} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Fatalf("doctor output %q lacks %q", stdout.String(), want)
 		}
+	}
+	if strings.Contains(stdout.String(), "core_connectivity:") {
+		t.Fatalf("doctor output still displays pruned legacy core_connectivity component: %s", stdout.String())
 	}
 }
 
