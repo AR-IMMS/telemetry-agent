@@ -53,37 +53,45 @@ func TestEnrollWizardModelCollectsAndMasksInputs(t *testing.T) {
 			m = next.(EnrollWizardModel)
 		}
 	}
-	pressEnter := func() {
-		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	sendKey := func(k tea.KeyType) {
+		next, _ := m.Update(tea.KeyMsg{Type: k})
 		m = next.(EnrollWizardModel)
 	}
 
+	// Verify required marker '*' and Submit box appear in View.
+	if v := m.View(); !strings.Contains(v, "*") || !strings.Contains(v, "Enroll") {
+		t.Fatalf("expected required '*' marker and Enroll submit box in View:\n%s", v)
+	}
+
 	typeText("https://fleet.example.com")
-	pressEnter()
+	sendKey(tea.KeyDown)
 	typeText("secret-token-123")
 	if strings.Contains(m.View(), "secret-token-123") {
 		t.Fatalf("invitation token must be masked in View()")
 	}
-	pressEnter()
-	// Step 3: Fleet CA file (with cursor edit + space test)
+	sendKey(tea.KeyDown)
 	typeText("/etc/ar-imms/ca.pem")
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
-	m = next.(EnrollWizardModel)
-	if m.step != 1 {
-		t.Fatalf("Shift+Tab step = %d, want 1", m.step)
+	// Navigate back up with Up arrow, then back down with Down arrow.
+	sendKey(tea.KeyUp)
+	if m.form.focus != 1 {
+		t.Fatalf("Up arrow focus = %d, want 1", m.form.focus)
 	}
-	pressEnter() // back to step 2 (CA file)
-	pressEnter() // advance to step 3 (env)
+	sendKey(tea.KeyDown)
+	sendKey(tea.KeyDown)
 	typeText("wrong")
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlU})
-	m = next.(EnrollWizardModel)
+	sendKey(tea.KeyCtrlU)
 	typeText("staging")
-	pressEnter()
+	sendKey(tea.KeyDown)
 	typeText("rack=r2,role=web")
-	pressEnter()
+	// Move onto the Submit button and press Enter.
+	sendKey(tea.KeyDown)
+	if m.form.focus != len(m.form.fields) {
+		t.Fatalf("expected focus on Submit button (%d), got %d", len(m.form.fields), m.form.focus)
+	}
+	sendKey(tea.KeyEnter)
 
-	if !m.completed || m.cancelled {
-		t.Fatalf("expected completed wizard state, got completed=%t cancelled=%t", m.completed, m.cancelled)
+	if !m.form.completed || m.form.cancelled {
+		t.Fatalf("expected completed wizard state, got completed=%t cancelled=%t", m.form.completed, m.form.cancelled)
 	}
 	res := m.Result()
 	if res.FleetOrigin != "https://fleet.example.com" ||
@@ -133,7 +141,7 @@ func TestNoColorDisablesANSI(t *testing.T) {
 	}
 }
 
-func TestInstallWizardModelCollectsAndNavigatesSteps(t *testing.T) {
+func TestInstallWizardModelValidatesOnSubmitAndNavigatesWithArrows(t *testing.T) {
 	m := NewInstallWizardModel("127.0.0.1:14319")
 	typeText := func(s string) {
 		for _, r := range s {
@@ -141,29 +149,37 @@ func TestInstallWizardModelCollectsAndNavigatesSteps(t *testing.T) {
 			m = next.(InstallWizardModel)
 		}
 	}
-	pressEnter := func() {
-		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	sendKey := func(k tea.KeyType) {
+		next, _ := m.Update(tea.KeyMsg{Type: k})
 		m = next.(InstallWizardModel)
 	}
 
-	// Empty required URL should stay on step 0 with error.
-	pressEnter()
-	if m.step != 0 || m.errMsg == "" {
-		t.Fatalf("expected required error on empty URL, step=%d err=%q", m.step, m.errMsg)
+	// Move down all the way to Submit without filling required Fleet OpAMP Server URL.
+	for range len(m.form.fields) {
+		sendKey(tea.KeyDown)
 	}
-	typeText("wss://fleet.example.com:28082/v1/opamp")
-	pressEnter()
-	// Accept default gateway by pressing Enter on empty input.
-	pressEnter()
-	typeText("/etc/ar-imms/ingress-root.crt")
-	pressEnter()
-	typeText("prod")
-	pressEnter()
-	typeText("rack=r1,role=db")
-	pressEnter()
+	sendKey(tea.KeyEnter)
+	if m.form.completed || m.form.errMsg == "" || m.form.focus != 0 {
+		t.Fatalf("expected validation failure jumping to field 0, got completed=%t err=%q focus=%d", m.form.completed, m.form.errMsg, m.form.focus)
+	}
 
-	if !m.completed || m.cancelled {
-		t.Fatalf("expected completed install wizard, got completed=%t cancelled=%t", m.completed, m.cancelled)
+	// Fill required URL, leave default gateway, fill optional fields, then submit.
+	typeText("wss://fleet.example.com:28082/v1/opamp")
+	sendKey(tea.KeyEnter) // moves to field 1
+	sendKey(tea.KeyEnter) // moves to field 2 (keeps default gateway)
+	typeText("/etc/ar-imms/ingress-root.crt")
+	sendKey(tea.KeyEnter) // moves to field 3
+	typeText("prod")
+	sendKey(tea.KeyEnter) // moves to field 4
+	typeText("rack=r1,role=db")
+	sendKey(tea.KeyEnter) // moves to Submit button
+	if m.form.completed {
+		t.Fatal("Enter on last text field should focus Submit, not submit prematurely")
+	}
+	sendKey(tea.KeyEnter) // presses Submit
+
+	if !m.form.completed || m.form.cancelled {
+		t.Fatalf("expected completed install wizard, got completed=%t cancelled=%t", m.form.completed, m.form.cancelled)
 	}
 	res := m.Result()
 	if res.OpAMPServerURL != "wss://fleet.example.com:28082/v1/opamp" ||
