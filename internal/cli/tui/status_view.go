@@ -161,9 +161,21 @@ func (m StatusViewModel) View() string {
 				if isPrunedComponent(comp.Component) {
 					continue
 				}
-				b.WriteString(kvRow(formatComponentName(comp.Component), formatHealthState(string(comp.State), truncateMiddle(comp.ReasonCode, maxVal-16))))
+				reason := humanizeReason(comp.ReasonCode)
+				b.WriteString(kvRow(formatComponentName(comp.Component), formatHealthState(string(comp.State), truncateMiddle(reason, maxVal-16))))
 			}
 		}
+		if tips := DoctorRemediations(m.Report, m.LiveHealth); len(tips) > 0 {
+			b.WriteString("\n")
+			b.WriteString(styleSection.Render("Suggested Fixes"))
+			b.WriteString("\n")
+			for _, tip := range tips {
+				b.WriteString(styleWarn.Render("  → ") + styleValue.Render(truncateMiddle(tip, width-10)) + "\n")
+			}
+		}
+	} else if len(DoctorRemediations(m.Report, m.LiveHealth)) > 0 {
+		b.WriteString("\n")
+		b.WriteString(styleHint.Render("Tip: run 'agentctl doctor' or 'agentctl logs' for troubleshooting."))
 	}
 
 	if m.WatchMode && !m.quitting {
