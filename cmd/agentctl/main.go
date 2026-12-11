@@ -28,17 +28,30 @@ func writeRootHelp(output io.Writer) {
 	fmt.Fprint(output, `Usage:
   agentctl <command> [options]
 
-Commands:
-  status      Show live Agent health (--watch for live TUI, --json for JSON).
-  doctor      Explain available health evidence and diagnostics.
-  logs        Show recent Agent service logs.
-  dependency  Manage telemetry dependencies.
-  enroll      Enroll this Agent installation with the Fleet Management Server.
-  install     Install and start the Agent as a managed service.
-  uninstall   Safely remove the Agent and its managed dependencies.
-  run         Run the OpenTelemetry Collector under OpAMP supervision.
+Quickstart:
+  1. agentctl install     Install binaries, OS service, and PATH [Admin/root]
+  2. agentctl enroll      Enroll node with Fleet Management Server [Admin/root]
+  3. agentctl status      Verify Agent, Fleet, and Collector health
+
+Setup & Lifecycle:
+  install     Install and start the Agent as a managed OS service [Admin/root].
+  enroll      Enroll this Agent with the Fleet Management Server [Admin/root].
+  uninstall   Stop and remove the Agent (--purge wipes state & certs) [Admin/root].
+
+Inspect & Troubleshoot:
+  status      Quick health summary (--watch for live TUI, --json for scripts).
+  doctor      Deep diagnostics with component evidence and remediation hints.
+  logs        Show recent Agent service logs (--lines N).
   version     Show Agent, Collector, and Supervisor versions.
+
+Dependencies:
+  dependency  Manage local exporters (list, status, install, disable, uninstall).
+
+Advanced / Debug:
+  run         Run Collector in foreground for debugging (normal installs use OS service).
   help        Show this help.
+
+Run 'agentctl <command> --help' for flags, defaults, and examples.
 `)
 }
 
@@ -104,13 +117,57 @@ func runLegacy(
 	default:
 		fmt.Fprintf(
 			stderr,
-			"usage error: unknown command %q\n\n",
+			"usage error: unknown command %q\n",
 			args[0],
 		)
+		if suggestion := suggestCommand(args[0]); suggestion != "" {
+			fmt.Fprintf(stderr, "Did you mean %q?\n", suggestion)
+		}
+		fmt.Fprintln(stderr)
 		writeRootHelp(stderr)
 
 		return 2
 	}
+}
+
+func suggestCommand(input string) string {
+	known := []string{"status", "doctor", "logs", "dependency", "enroll", "install", "uninstall", "run", "version", "help"}
+	best, bestDist := "", 3
+	for _, candidate := range known {
+		d := editDistance(input, candidate)
+		if d < bestDist {
+			best, bestDist = candidate, d
+		}
+	}
+	return best
+}
+
+func editDistance(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	prev := make([]int, len(rb)+1)
+	curr := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		curr[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			m := prev[j] + 1
+			if curr[j-1]+1 < m {
+				m = curr[j-1] + 1
+			}
+			if prev[j-1]+cost < m {
+				m = prev[j-1] + cost
+			}
+			curr[j] = m
+		}
+		prev, curr = curr, prev
+	}
+	return prev[len(rb)]
 }
 
 func usageError(stderr io.Writer, flags *flag.FlagSet, message string) int {

@@ -129,7 +129,7 @@ func TestRunDispatchesDoctorCommandAndListsItInHelp(t *testing.T) {
 
 	var help bytes.Buffer
 	writeRootHelp(&help)
-	if !strings.Contains(help.String(), "doctor      Explain available health evidence") {
+	if !strings.Contains(help.String(), "doctor      Deep diagnostics with component evidence") {
 		t.Fatalf("root help does not list doctor: %s", help.String())
 	}
 	if strings.Contains(help.String(), "service     Run the Windows Service dispatcher") {

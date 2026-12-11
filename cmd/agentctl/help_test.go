@@ -10,17 +10,30 @@ import (
 const rootHelpText = `Usage:
   agentctl <command> [options]
 
-Commands:
-  status      Show live Agent health (--watch for live TUI, --json for JSON).
-  doctor      Explain available health evidence and diagnostics.
-  logs        Show recent Agent service logs.
-  dependency  Manage telemetry dependencies.
-  enroll      Enroll this Agent installation with the Fleet Management Server.
-  install     Install and start the Agent as a managed service.
-  uninstall   Safely remove the Agent and its managed dependencies.
-  run         Run the OpenTelemetry Collector under OpAMP supervision.
+Quickstart:
+  1. agentctl install     Install binaries, OS service, and PATH [Admin/root]
+  2. agentctl enroll      Enroll node with Fleet Management Server [Admin/root]
+  3. agentctl status      Verify Agent, Fleet, and Collector health
+
+Setup & Lifecycle:
+  install     Install and start the Agent as a managed OS service [Admin/root].
+  enroll      Enroll this Agent with the Fleet Management Server [Admin/root].
+  uninstall   Stop and remove the Agent (--purge wipes state & certs) [Admin/root].
+
+Inspect & Troubleshoot:
+  status      Quick health summary (--watch for live TUI, --json for scripts).
+  doctor      Deep diagnostics with component evidence and remediation hints.
+  logs        Show recent Agent service logs (--lines N).
   version     Show Agent, Collector, and Supervisor versions.
+
+Dependencies:
+  dependency  Manage local exporters (list, status, install, disable, uninstall).
+
+Advanced / Debug:
+  run         Run Collector in foreground for debugging (normal installs use OS service).
   help        Show this help.
+
+Run 'agentctl <command> --help' for flags, defaults, and examples.
 `
 
 func TestRunHelpWritesCommandSummary(t *testing.T) {

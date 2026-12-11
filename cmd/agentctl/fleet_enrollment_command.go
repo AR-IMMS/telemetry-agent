@@ -38,7 +38,16 @@ func runEnrollment(
 	flags := flag.NewFlagSet("enroll", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "usage: agentctl enroll [--fleet-origin <url>] [--fleet-ca-file <path>] [--state-path <path>] [--resume] [--re-enroll] [--provision-supervisor]")
+		fmt.Fprintln(stderr, "Usage: agentctl enroll [options]   [Requires Administrator / root]")
+		fmt.Fprintln(stderr, "\nEnroll this Agent installation with the Fleet Management Server.")
+		fmt.Fprintln(stderr, "Run without --fleet-origin on an interactive terminal to launch the guided wizard.")
+		fmt.Fprintln(stderr, "\nOptions:")
+		flags.PrintDefaults()
+		fmt.Fprintln(stderr, "\nExamples:")
+		fmt.Fprintln(stderr, "  agentctl enroll  # interactive guided wizard")
+		fmt.Fprintln(stderr, "  agentctl enroll --fleet-origin https://fleet.example.com:28081 --fleet-ca-file /etc/ar-imms/fleet-root.crt --provision-supervisor")
+		fmt.Fprintln(stderr, "  agentctl enroll --resume     # recover interrupted enrollment")
+		fmt.Fprintln(stderr, "  agentctl enroll --re-enroll  # replace revoked/expired credentials")
 	}
 
 	fleetOrigin := flags.String("fleet-origin", "", "Fleet Management Server base URL")

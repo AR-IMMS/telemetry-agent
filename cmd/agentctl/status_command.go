@@ -54,10 +54,15 @@ func runHealthReport(
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() {
-		fmt.Fprintln(
-			stderr,
-			"usage: agentctl "+command+" [--endpoint <url>] [--state-path <path>] [--json] [--watch]",
-		)
+		fmt.Fprintf(stderr, "Usage: agentctl %s [options]\n\n", command)
+		if detailed {
+			fmt.Fprintln(stderr, "Deep diagnostics with component evidence and remediation hints.")
+		} else {
+			fmt.Fprintln(stderr, "Quick Agent, Fleet, Gateway, and Collector health summary.")
+		}
+		fmt.Fprintln(stderr, "\nOptions:")
+		flags.PrintDefaults()
+		fmt.Fprintf(stderr, "\nExamples:\n  agentctl %s\n  agentctl %s --watch\n  agentctl %s --json\n", command, command, command)
 	}
 
 	endpoint := flags.String(

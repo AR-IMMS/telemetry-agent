@@ -23,11 +23,14 @@ func runInstall(
 	flags := flag.NewFlagSet("install", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() {
-		fmt.Fprintln(
-			stderr,
-			"usage: agentctl install --opamp-server-url <wss://host/path> [--opamp-credential-source fleet] [--gateway-endpoint <host:port>] [--otlp-ca-file <path>] [--env <name>] [--host-tag key=value]",
-		)
-		_, _ = fmt.Fprintln(stderr, "remote OpAMP endpoints require --opamp-credential-source=fleet; existing installs preserve their persisted endpoint when omitted")
+		fmt.Fprintln(stderr, "Usage: agentctl install [options]   [Requires Administrator / root]")
+		fmt.Fprintln(stderr, "\nInstall binaries, register the OS service, and add agentctl to system PATH.")
+		fmt.Fprintln(stderr, "Run without --opamp-server-url on an interactive terminal to launch the guided wizard.")
+		fmt.Fprintln(stderr, "\nOptions:")
+		flags.PrintDefaults()
+		fmt.Fprintln(stderr, "\nExamples:")
+		fmt.Fprintln(stderr, "  agentctl install  # interactive guided wizard")
+		fmt.Fprintln(stderr, "  agentctl install --opamp-server-url wss://fleet.example.com:28082/v1/opamp --gateway-endpoint gateway.example.com:4318 --env prod")
 	}
 
 	gatewayEndpoint := flags.String(
@@ -157,10 +160,14 @@ func runUninstall(
 	flags := flag.NewFlagSet("uninstall", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() {
-		fmt.Fprintln(
-			stderr,
-			"usage: agentctl uninstall [--state-path <path>] [--timeout <duration>] [--purge]",
-		)
+		fmt.Fprintln(stderr, "Usage: agentctl uninstall [options]   [Requires Administrator / root]")
+		fmt.Fprintln(stderr, "\nStop and remove the Agent service, binaries, and PATH entry.")
+		fmt.Fprintln(stderr, "Without --purge, state.db and credentials are preserved. With --purge, all local data is permanently deleted.")
+		fmt.Fprintln(stderr, "\nOptions:")
+		flags.PrintDefaults()
+		fmt.Fprintln(stderr, "\nExamples:")
+		fmt.Fprintln(stderr, "  agentctl uninstall")
+		fmt.Fprintln(stderr, "  agentctl uninstall --purge --yes")
 	}
 
 	statePath := flags.String(
