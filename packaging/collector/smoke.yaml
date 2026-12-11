@@ -1,9 +1,43 @@
+extensions:
+  file_storage:
+    directory: /tmp/arimms-smoke-storage
+    create_directory: true
+
 receivers:
   nop:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:4318
+  filelog:
+    include:
+      - /tmp/arimms-smoke-*.log
+    start_at: end
+    storage: file_storage
+
+processors:
+  resourcedetection:
+    detectors: [system]
+  filter:
+    logs:
+      log_record:
+        - 'severity_number < SEVERITY_NUMBER_INFO'
+  batch:
+
 exporters:
   nop:
+
 service:
+  extensions: [file_storage]
   pipelines:
     metrics:
       receivers: [nop]
+      exporters: [nop]
+    logs:
+      receivers: [filelog, otlp]
+      processors: [resourcedetection, filter, batch]
+      exporters: [nop]
+    traces:
+      receivers: [otlp]
+      processors: [resourcedetection, batch]
       exporters: [nop]

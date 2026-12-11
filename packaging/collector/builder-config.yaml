@@ -2,7 +2,7 @@ dist:
   module: github.com/ar-imms/telemetry-agent/collector
   name: ar-imms-otelcol
   description: AR-IMMS OpenTelemetry Collector
-  version: 0.1.0
+  version: 0.2.0
   output_path: ./_build
   build_tags: grpcnotrace
 
@@ -14,6 +14,9 @@ receivers:
   - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/receiver/redisreceiver v0.165.0
   - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/receiver/prometheusreceiver v0.165.0
   - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/receiver/postgresqlreceiver v0.165.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/receiver/filelogreceiver v0.165.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/receiver/journaldreceiver v0.165.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/receiver/windowseventlogreceiver v0.165.0
   - gomod: github.com/ar-imms/telemetry-agent/collector/components v0.1.0
     import: github.com/ar-imms/telemetry-agent/collector/components/arimmspreviewreceiver
     name: arimmspreviewreceiver
@@ -25,6 +28,8 @@ processors:
   - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/resourceprocessor v0.165.0
   - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/attributesprocessor v0.165.0
   - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/transformprocessor v0.165.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/resourcedetectionprocessor v0.165.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/filterprocessor v0.165.0
   - gomod: github.com/ar-imms/telemetry-agent/collector/components v0.1.0
     import: github.com/ar-imms/telemetry-agent/collector/components/arimmssnapshotprocessor
     name: arimmssnapshotprocessor
@@ -44,6 +49,7 @@ extensions:
   - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/extension/opampextension v0.165.0
   - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/extension/healthcheckextension v0.165.0
   - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/extension/bearertokenauthextension v0.165.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage v0.165.0
   - gomod: github.com/ar-imms/telemetry-agent/collector/components v0.1.0
     import: github.com/ar-imms/telemetry-agent/collector/components/arimmssnapshotextension
     name: arimmssnapshotextension
