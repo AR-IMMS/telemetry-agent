@@ -54,7 +54,7 @@ jobs:
             $binary = 'ar-imms-otelcol'
             $tar = 'tar'
             $url = $pin.url
-            if ($version -ne '0.1.0' -or $expected -notmatch '^[0-9a-f]{64}$' -or $url -notmatch '^https://' -or $pin.archive_size_bytes -le 0) { throw 'Linux custom Collector release is not pinned' }
+            if ($version -ne '0.2.0' -or $expected -notmatch '^[0-9a-f]{64}$' -or $url -notmatch '^https://' -or $pin.archive_size_bytes -le 0) { throw 'Linux custom Collector release is not pinned' }
           }
           $collectorDir = Join-Path $env:RUNNER_TEMP 'otelcol'
           $archivePath = Join-Path $env:RUNNER_TEMP $archive
