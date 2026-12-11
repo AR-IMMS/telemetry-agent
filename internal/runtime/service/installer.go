@@ -89,6 +89,7 @@ type Installer struct {
 	installSupervisor func(context.Context, string, identity.PlatformInfo) (string, error)
 	newStateStore     func(string) stateStore
 	serviceFor        func(Layout) (serviceInstaller, error)
+	registerPath      func(Layout) error
 }
 
 // Install stages the durable Agent binary, provisions the Collector & Supervisor
@@ -232,6 +233,12 @@ func (i Installer) Install(ctx context.Context, options Options) (Layout, error)
 		})
 		_ = service.Install(ctx, layout)
 		return Layout{}, installErr
+	}
+
+	if i.registerPath != nil {
+		if err := i.registerPath(layout); err != nil {
+			return Layout{}, fmt.Errorf("register Agent on system PATH: %w", err)
+		}
 	}
 
 	return layout, nil
