@@ -1,6 +1,8 @@
 package ingress
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -11,6 +13,16 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	logscollectorpb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
+	metricscollectorpb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
+	tracecollectorpb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
+	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
+	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
+	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 type verifierFunc func(context.Context, string) (Principal, error)
@@ -96,6 +108,188 @@ func TestIngressOverwritesEveryClientAgentIDBeforeForwarding(t *testing.T) {
 	}
 }
 
+func TestIngressSupportsProtobufAndGzipAcrossAllSignals(t *testing.T) {
+	var forwardedBody []byte
+	var forwardedCT string
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		forwardedCT = r.Header.Get("Content-Type")
+		forwardedBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", contentTypeProto)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer gateway.Close()
+
+	handler, err := NewHandler(verifierFunc(func(context.Context, string) (Principal, error) {
+		return Principal{AgentID: "verified-agent", Scope: "otlp.write"}, nil
+	}), gateway.URL, gateway.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := "Bearer " + strings.Repeat("v", 32)
+
+	t.Run("logs_protobuf_gzip", func(t *testing.T) {
+		raw, err := proto.Marshal(&logscollectorpb.ExportLogsServiceRequest{
+			ResourceLogs: []*logspb.ResourceLogs{{
+				Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{
+					strKV("agent_id", "spoofed-res"),
+					strKV("host.name", "edge-01"),
+				}},
+				ScopeLogs: []*logspb.ScopeLogs{{
+					Scope: &commonpb.InstrumentationScope{Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-scope")}},
+					LogRecords: []*logspb.LogRecord{{
+						Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-log"), strKV("level", "error")},
+					}},
+				}},
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := testProtoRequest(t, "/v1/logs", raw, true, token)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", resp.Code, resp.Body.String())
+		}
+		if forwardedCT != contentTypeProto {
+			t.Fatalf("forwarded Content-Type=%q, want %q", forwardedCT, contentTypeProto)
+		}
+		var got logscollectorpb.ExportLogsServiceRequest
+		if err := proto.Unmarshal(forwardedBody, &got); err != nil {
+			t.Fatal(err)
+		}
+		assertAttrValue(t, got.ResourceLogs[0].Resource.Attributes, "agent_id", "verified-agent")
+		assertNoAttr(t, got.ResourceLogs[0].ScopeLogs[0].Scope.Attributes, "agent_id")
+		assertNoAttr(t, got.ResourceLogs[0].ScopeLogs[0].LogRecords[0].Attributes, "agent_id")
+		assertAttrValue(t, got.ResourceLogs[0].ScopeLogs[0].LogRecords[0].Attributes, "level", "error")
+	})
+
+	t.Run("traces_protobuf", func(t *testing.T) {
+		raw, err := proto.Marshal(&tracecollectorpb.ExportTraceServiceRequest{
+			ResourceSpans: []*tracepb.ResourceSpans{{
+				Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-res")}},
+				ScopeSpans: []*tracepb.ScopeSpans{{
+					Scope: &commonpb.InstrumentationScope{Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-scope")}},
+					Spans: []*tracepb.Span{{
+						Name:       "order",
+						Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-span"), strKV("http.method", "GET")},
+						Events:     []*tracepb.Span_Event{{Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-ev")}}},
+						Links:      []*tracepb.Span_Link{{Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-link")}}},
+					}},
+				}},
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := testProtoRequest(t, "/v1/traces", raw, false, token)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", resp.Code, resp.Body.String())
+		}
+		var got tracecollectorpb.ExportTraceServiceRequest
+		if err := proto.Unmarshal(forwardedBody, &got); err != nil {
+			t.Fatal(err)
+		}
+		assertAttrValue(t, got.ResourceSpans[0].Resource.Attributes, "agent_id", "verified-agent")
+		sp := got.ResourceSpans[0].ScopeSpans[0].Spans[0]
+		assertNoAttr(t, sp.Attributes, "agent_id")
+		assertNoAttr(t, sp.Events[0].Attributes, "agent_id")
+		assertNoAttr(t, sp.Links[0].Attributes, "agent_id")
+	})
+
+	t.Run("metrics_protobuf_gzip", func(t *testing.T) {
+		raw, err := proto.Marshal(&metricscollectorpb.ExportMetricsServiceRequest{
+			ResourceMetrics: []*metricspb.ResourceMetrics{{
+				ScopeMetrics: []*metricspb.ScopeMetrics{{
+					Metrics: []*metricspb.Metric{{
+						Name: "m",
+						Data: &metricspb.Metric_Gauge{Gauge: &metricspb.Gauge{
+							DataPoints: []*metricspb.NumberDataPoint{{
+								Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-dp")},
+								Exemplars:  []*metricspb.Exemplar{{FilteredAttributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-ex")}}},
+							}},
+						}},
+					}},
+				}},
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := testProtoRequest(t, "/v1/metrics", raw, true, token)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", resp.Code, resp.Body.String())
+		}
+		var got metricscollectorpb.ExportMetricsServiceRequest
+		if err := proto.Unmarshal(forwardedBody, &got); err != nil {
+			t.Fatal(err)
+		}
+		assertAttrValue(t, got.ResourceMetrics[0].Resource.Attributes, "agent_id", "verified-agent")
+		dp := got.ResourceMetrics[0].ScopeMetrics[0].Metrics[0].GetGauge().DataPoints[0]
+		assertNoAttr(t, dp.Attributes, "agent_id")
+		assertNoAttr(t, dp.Exemplars[0].FilteredAttributes, "agent_id")
+	})
+}
+
+func TestIngressRejectsGzipBombUnsupportedEncodingAndMalformedProto(t *testing.T) {
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Fatal("invalid request must not be forwarded")
+	}))
+	defer gateway.Close()
+
+	handler, err := NewHandler(verifierFunc(func(context.Context, string) (Principal, error) {
+		return Principal{AgentID: "agent-1", Scope: "otlp.write"}, nil
+	}), gateway.URL, gateway.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := "Bearer " + strings.Repeat("v", 32)
+
+	t.Run("gzip_bomb", func(t *testing.T) {
+		oversized := bytes.Repeat([]byte("A"), maxOTLPBodyBytes+1024)
+		req := testProtoRequest(t, "/v1/logs", oversized, true, token)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		if resp.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("gzip bomb status=%d, want 413", resp.Code)
+		}
+	})
+
+	t.Run("unsupported_encoding", func(t *testing.T) {
+		req := testProtoRequest(t, "/v1/logs", []byte("abc"), false, token)
+		req.Header.Set("Content-Encoding", "br")
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		if resp.Code != http.StatusUnsupportedMediaType {
+			t.Fatalf("unsupported encoding status=%d, want 415", resp.Code)
+		}
+	})
+
+	t.Run("malformed_gzip", func(t *testing.T) {
+		req := testProtoRequest(t, "/v1/logs", []byte("not-gzip"), false, token)
+		req.Header.Set("Content-Encoding", "gzip")
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		if resp.Code != http.StatusBadRequest {
+			t.Fatalf("malformed gzip status=%d, want 400", resp.Code)
+		}
+	})
+
+	t.Run("empty_protobuf_resources", func(t *testing.T) {
+		raw, _ := proto.Marshal(&logscollectorpb.ExportLogsServiceRequest{})
+		req := testProtoRequest(t, "/v1/logs", raw, false, token)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		if resp.Code != http.StatusBadRequest {
+			t.Fatalf("empty proto resources status=%d, want 400", resp.Code)
+		}
+	})
+}
+
 func TestIngressRequiresTLSAndRejectsWrongScopeExpiryAndMalformedJSON(t *testing.T) {
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { t.Fatal("invalid request was forwarded") }))
 	defer gateway.Close()
@@ -143,4 +337,59 @@ func testRequest(path, body, authorization string) *http.Request {
 		request.Header.Set("Authorization", authorization)
 	}
 	return request
+}
+
+func testProtoRequest(t *testing.T, path string, payload []byte, compress bool, authorization string) *http.Request {
+	t.Helper()
+	body := payload
+	if compress {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		if _, err := gz.Write(payload); err != nil {
+			t.Fatal(err)
+		}
+		if err := gz.Close(); err != nil {
+			t.Fatal(err)
+		}
+		body = buf.Bytes()
+	}
+	req := httptest.NewRequest(http.MethodPost, "https://gateway.example.test"+path, bytes.NewReader(body))
+	req.TLS = &tls.ConnectionState{}
+	req.Header.Set("Content-Type", contentTypeProto)
+	if compress {
+		req.Header.Set("Content-Encoding", "gzip")
+	}
+	if authorization != "" {
+		req.Header.Set("Authorization", authorization)
+	}
+	return req
+}
+
+func strKV(k, v string) *commonpb.KeyValue {
+	return &commonpb.KeyValue{
+		Key:   k,
+		Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: v}},
+	}
+}
+
+func assertAttrValue(t *testing.T, attrs []*commonpb.KeyValue, key, want string) {
+	t.Helper()
+	for _, kv := range attrs {
+		if kv != nil && kv.Key == key {
+			if kv.Value.GetStringValue() == want {
+				return
+			}
+			t.Fatalf("attr %q = %q, want %q", key, kv.Value.GetStringValue(), want)
+		}
+	}
+	t.Fatalf("attr %q not found in %v", key, attrs)
+}
+
+func assertNoAttr(t *testing.T, attrs []*commonpb.KeyValue, key string) {
+	t.Helper()
+	for _, kv := range attrs {
+		if kv != nil && kv.Key == key {
+			t.Fatalf("unexpected attr %q survived: %v", key, kv)
+		}
+	}
 }
