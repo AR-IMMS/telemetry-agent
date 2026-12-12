@@ -20,6 +20,7 @@ var (
 	globalLock       = kernel32.NewProc("GlobalLock")
 	globalUnlock     = kernel32.NewProc("GlobalUnlock")
 	globalSize       = kernel32.NewProc("GlobalSize")
+	rtlMoveMemory    = kernel32.NewProc("RtlMoveMemory")
 )
 
 func clipboardText() (string, error) {
@@ -48,7 +49,8 @@ func clipboardText() (string, error) {
 	if size < 2 || size > 2*1024*1024 {
 		return "", fmt.Errorf("clipboard text is too large")
 	}
-	words := unsafe.Slice((*uint16)(unsafe.Pointer(p)), int(size/2))
+	words := make([]uint16, int(size/2))
+	rtlMoveMemory.Call(uintptr(unsafe.Pointer(&words[0])), p, uintptr(len(words)*2))
 	for i, word := range words {
 		if word == 0 {
 			return string(utf16.Decode(words[:i])), nil
