@@ -7,6 +7,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
+var readClipboard = clipboardText
+
 type formField struct {
 	label        string
 	placeholder  string
@@ -46,6 +48,16 @@ func (m *formModel) update(msg tea.Msg) tea.Cmd {
 			m.width = clampWidth(msg.Width - 2)
 		}
 	case tea.KeyMsg:
+		if msg.Type == tea.KeyCtrlV && m.focus < len(m.fields) {
+			text, err := readClipboard()
+			if err != nil {
+				m.errMsg = err.Error()
+				return nil
+			}
+			m.insertRunes(m.focus, []rune(text))
+			m.errMsg = ""
+			return nil
+		}
 		switch msg.Type {
 		case tea.KeyCtrlC, tea.KeyEsc:
 			m.cancelled = true
@@ -138,17 +150,24 @@ func (m *formModel) handleEditKey(msg tea.KeyMsg) {
 }
 
 func (m *formModel) insertRunes(idx int, runes []rune) {
-	if len(runes) == 0 {
+	cleaned := make([]rune, 0, len(runes))
+	for _, r := range runes {
+		if r < ' ' || r == 127 {
+			continue
+		}
+		cleaned = append(cleaned, r)
+	}
+	if len(cleaned) == 0 {
 		return
 	}
 	pos := m.cursors[idx]
 	buf := m.inputs[idx]
-	next := make([]rune, 0, len(buf)+len(runes))
+	next := make([]rune, 0, len(buf)+len(cleaned))
 	next = append(next, buf[:pos]...)
-	next = append(next, runes...)
+	next = append(next, cleaned...)
 	next = append(next, buf[pos:]...)
 	m.inputs[idx] = next
-	m.cursors[idx] = pos + len(runes)
+	m.cursors[idx] = pos + len(cleaned)
 }
 
 func (m formModel) value(idx int) string {
