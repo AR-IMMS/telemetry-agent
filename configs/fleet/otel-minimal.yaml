@@ -10,4 +10,4 @@ extensions:
       enabled: false
 
 service:
-  extensions: [health_check]
+  extensions: [health_check, bearertokenauth/otlp]

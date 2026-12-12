@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-const windowsCollectorVersion = "0.1.0"
-const windowsCollectorArchive = "ar-imms-otelcol_0.1.0_windows_amd64.tar.gz"
+const windowsCollectorVersion = "0.2.0"
+const windowsCollectorArchive = "ar-imms-otelcol_0.2.0_windows_amd64.tar.gz"
 
 // This is installation release metadata, not a runtime capability manifest.
 //

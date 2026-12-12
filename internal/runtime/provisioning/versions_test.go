@@ -17,8 +17,8 @@ func TestSelectArtifactWindowsUsesPinnedCustomCollector(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SelectArtifact(windows/amd64) error = %v", err)
 	}
-	if artifact.Version != "0.1.0" {
-		t.Fatalf("Version = %q, want 0.1.0", artifact.Version)
+	if artifact.Version != "0.2.0" {
+		t.Fatalf("Version = %q, want 0.2.0", artifact.Version)
 	}
 	if artifact.BinaryName != "ar-imms-otelcol.exe" || artifact.BinaryPath != "ar-imms-otelcol.exe" {
 		t.Fatalf("BinaryName/Path = %q/%q, want ar-imms-otelcol.exe", artifact.BinaryName, artifact.BinaryPath)

@@ -1,6 +1,7 @@
 package agentinstallation
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ar-imms/telemetry-agent/internal/identity/host"
@@ -26,6 +27,14 @@ After=network-online.target
 
 [Service]
 Type=simple
+User=arimms-agent
+Group=arimms-agent
+SupplementaryGroups=systemd-journal adm
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/ar-imms/telemetry-agent
 ExecStart=/opt/ar-imms/telemetry-agent/agentctl run --state-path /var/lib/ar-imms/telemetry-agent/state.db
 Restart=on-failure
 RestartSec=5s
@@ -38,5 +47,17 @@ WantedBy=multi-user.target
 
 	if got != want {
 		t.Fatalf("RenderSystemdUnit() = %q, want %q", got, want)
+	}
+}
+
+func TestRenderSystemdUnitRequiresDataDirectory(t *testing.T) {
+	layout, err := DefaultLayout(identity.PlatformInfo{OS: "linux"})
+	if err != nil {
+		t.Fatalf("DefaultLayout() error = %v", err)
+	}
+	layout.DataDirectory = ""
+
+	if _, err := RenderSystemdUnit(layout); err == nil || !strings.Contains(err.Error(), "data directory") {
+		t.Fatalf("expected data directory error, got %v", err)
 	}
 }

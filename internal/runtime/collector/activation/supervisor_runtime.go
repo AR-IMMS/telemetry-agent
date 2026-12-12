@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -112,13 +113,9 @@ func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReferenc
 	processContext, cancel := context.WithCancel(ctx)
 	defer cancel()
 	processDone := make(chan error, 1)
-	environment := []string{"OTEL_GATEWAY_ENDPOINT=" + collector.GatewayEndpoint}
-	if collector.OTLPTokenFile != "" {
-		environment = append(environment, "AR_IMMS_OTLP_TOKEN_FILE="+collector.OTLPTokenFile)
-		environment = append(
-			environment,
-			"AR_IMMS_OTLP_CA_FILE="+collector.OTLPCAFile,
-		)
+	environment, err := buildSupervisorEnvironment(statePath, collector)
+	if err != nil {
+		return err
 	}
 	go func() {
 		processDone <- processowner.Run(processContext, processowner.Options{
@@ -281,6 +278,42 @@ func isMissingConfigFile(path string) bool {
 
 func samePath(left, right string) bool {
 	return strings.EqualFold(strings.TrimSpace(left), strings.TrimSpace(right))
+}
+
+func buildSupervisorEnvironment(statePath string, collector SupervisorCollectorOptions) ([]string, error) {
+	storageDir, err := prepareCollectorStorageDir(statePath)
+	if err != nil {
+		return nil, err
+	}
+	environment := []string{
+		"OTEL_GATEWAY_ENDPOINT=" + collector.GatewayEndpoint,
+		"AR_IMMS_COLLECTOR_STORAGE_DIR=" + storageDir,
+	}
+	if collector.OTLPTokenFile != "" {
+		environment = append(environment,
+			"AR_IMMS_OTLP_TOKEN_FILE="+collector.OTLPTokenFile,
+			"AR_IMMS_OTLP_CA_FILE="+collector.OTLPCAFile,
+		)
+	}
+	return environment, nil
+}
+
+func prepareCollectorStorageDir(statePath string) (string, error) {
+	trimmed := strings.TrimSpace(statePath)
+	if trimmed == "" {
+		return "", fmt.Errorf("Agent state path is required to prepare Collector storage directory")
+	}
+	dataDir := filepath.Clean(filepath.Dir(trimmed))
+	storageDir := filepath.Join(dataDir, "collector-storage")
+	credentialsDir := filepath.Join(dataDir, "credentials")
+	if strings.EqualFold(filepath.Clean(storageDir), filepath.Clean(credentialsDir)) ||
+		strings.HasPrefix(strings.ToLower(storageDir), strings.ToLower(credentialsDir+string(filepath.Separator))) {
+		return "", fmt.Errorf("Collector storage directory %q must remain separate from credentials directory", storageDir)
+	}
+	if err := os.MkdirAll(storageDir, 0o700); err != nil {
+		return "", fmt.Errorf("create Collector storage directory: %w", err)
+	}
+	return storageDir, nil
 }
 
 func buildSupervisorAgentAttributes(managed opampdomain.SupervisorContext) map[string]string {
