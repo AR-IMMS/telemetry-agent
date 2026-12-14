@@ -10,4 +10,7 @@ extensions:
       enabled: false
 
 service:
+  telemetry:
+    metrics:
+      level: none
   extensions: [health_check, bearertokenauth/otlp]

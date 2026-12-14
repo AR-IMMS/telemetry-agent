@@ -11,6 +11,9 @@ exporters:
   nop:
 
 service:
+  telemetry:
+    metrics:
+      level: none
   extensions: [health_check]
   pipelines:
     metrics:
