@@ -15,7 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func rewriteAgentIDProto(body []byte, path, agentID string) ([]byte, error) {
+func rewriteAgentIDProto(body []byte, path, agentID, nodeID string) ([]byte, error) {
 	switch path {
 	case "/v1/metrics":
 		var req metricscollectorpb.ExportMetricsServiceRequest
@@ -29,7 +29,7 @@ func rewriteAgentIDProto(body []byte, path, agentID string) ([]byte, error) {
 			if rm == nil {
 				return nil, fmt.Errorf("OTLP resourceMetrics entry is nil")
 			}
-			rm.Resource = setResourceAgentIDProto(rm.Resource, agentID)
+			rm.Resource = setResourceAgentIDProto(rm.Resource, agentID, nodeID)
 			for _, sm := range rm.ScopeMetrics {
 				if sm == nil {
 					continue
@@ -56,7 +56,7 @@ func rewriteAgentIDProto(body []byte, path, agentID string) ([]byte, error) {
 			if rl == nil {
 				return nil, fmt.Errorf("OTLP resourceLogs entry is nil")
 			}
-			rl.Resource = setResourceAgentIDProto(rl.Resource, agentID)
+			rl.Resource = setResourceAgentIDProto(rl.Resource, agentID, nodeID)
 			for _, sl := range rl.ScopeLogs {
 				if sl == nil {
 					continue
@@ -85,7 +85,7 @@ func rewriteAgentIDProto(body []byte, path, agentID string) ([]byte, error) {
 			if rs == nil {
 				return nil, fmt.Errorf("OTLP resourceSpans entry is nil")
 			}
-			rs.Resource = setResourceAgentIDProto(rs.Resource, agentID)
+			rs.Resource = setResourceAgentIDProto(rs.Resource, agentID, nodeID)
 			for _, ss := range rs.ScopeSpans {
 				if ss == nil {
 					continue
@@ -118,7 +118,7 @@ func rewriteAgentIDProto(body []byte, path, agentID string) ([]byte, error) {
 	}
 }
 
-func setResourceAgentIDProto(res *resourcepb.Resource, agentID string) *resourcepb.Resource {
+func setResourceAgentIDProto(res *resourcepb.Resource, agentID, nodeID string) *resourcepb.Resource {
 	if res == nil {
 		res = &resourcepb.Resource{}
 	}
@@ -126,6 +126,12 @@ func setResourceAgentIDProto(res *resourcepb.Resource, agentID string) *resource
 		Key:   agentIDAttrKey,
 		Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: agentID}},
 	})
+	if nodeID != "" {
+		res.Attributes = append(res.Attributes, &commonpb.KeyValue{
+			Key:   nodeIDAttrKey,
+			Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: nodeID}},
+		})
+	}
 	return res
 }
 
@@ -135,7 +141,7 @@ func scrubProtoAttrs(attrs []*commonpb.KeyValue) []*commonpb.KeyValue {
 	}
 	kept := attrs[:0]
 	for _, kv := range attrs {
-		if kv != nil && kv.Key != agentIDAttrKey {
+		if kv != nil && kv.Key != agentIDAttrKey && kv.Key != nodeIDAttrKey {
 			kept = append(kept, kv)
 		}
 	}
@@ -201,7 +207,7 @@ func scrubExemplars(exemplars []*metricspb.Exemplar) {
 	}
 }
 
-func rewriteAgentID(body []byte, field, agentID string) ([]byte, error) {
+func rewriteAgentID(body []byte, field, agentID, nodeID string) ([]byte, error) {
 	var document map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
@@ -228,7 +234,11 @@ func rewriteAgentID(body []byte, field, agentID string) ([]byte, error) {
 			group["resource"] = resource
 		}
 		attributes, _ := resource["attributes"].([]any)
-		resource["attributes"] = append(attributes, map[string]any{"key": agentIDAttrKey, "value": map[string]any{"stringValue": agentID}})
+		attributes = append(attributes, map[string]any{"key": agentIDAttrKey, "value": map[string]any{"stringValue": agentID}})
+		if nodeID != "" {
+			attributes = append(attributes, map[string]any{"key": nodeIDAttrKey, "value": map[string]any{"stringValue": nodeID}})
+		}
+		resource["attributes"] = attributes
 	}
 	return json.Marshal(document)
 }
@@ -246,7 +256,7 @@ func scrubAgentIDs(root any) {
 						kept := make([]any, 0, len(attributes))
 						for _, attribute := range attributes {
 							entry, ok := attribute.(map[string]any)
-							if !ok || entry["key"] != agentIDAttrKey {
+							if !ok || (entry["key"] != agentIDAttrKey && entry["key"] != nodeIDAttrKey) {
 								kept = append(kept, attribute)
 							}
 						}
