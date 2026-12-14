@@ -20,6 +20,7 @@ const (
 	contentTypeJSON  = "application/json"
 	contentTypeProto = "application/x-protobuf"
 	agentIDAttrKey   = "agent_id"
+	nodeIDAttrKey    = "node_id"
 )
 
 var errBodyTooLarge = errors.New("OTLP body too large")
@@ -27,6 +28,7 @@ var errBodyTooLarge = errors.New("OTLP body too large")
 // Principal is the Fleet-authenticated identity and authorization for one request.
 type Principal struct {
 	AgentID   string
+	NodeID    string
 	Scope     string
 	ExpiresAt time.Time
 }
@@ -114,9 +116,9 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	var clean []byte
 	if contentType == contentTypeProto {
-		clean, err = rewriteAgentIDProto(body, r.URL.Path, principal.AgentID)
+		clean, err = rewriteAgentIDProto(body, r.URL.Path, principal.AgentID, principal.NodeID)
 	} else {
-		clean, err = rewriteAgentID(body, signalField(r.URL.Path), principal.AgentID)
+		clean, err = rewriteAgentID(body, signalField(r.URL.Path), principal.AgentID, principal.NodeID)
 	}
 	if err != nil {
 		http.Error(w, "invalid OTLP payload", http.StatusBadRequest)

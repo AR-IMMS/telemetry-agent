@@ -77,6 +77,7 @@ func (v *FleetVerifier) Verify(ctx context.Context, token string) (Principal, er
 		SchemaVersion int        `json:"schema_version"`
 		Active        bool       `json:"active"`
 		AgentID       string     `json:"agent_id"`
+		NodeID        string     `json:"node_id"`
 		CredentialID  string     `json:"credential_id"`
 		Scope         string     `json:"scope"`
 		ExpiresAt     *time.Time `json:"expires_at"`
@@ -96,7 +97,11 @@ func (v *FleetVerifier) Verify(ctx context.Context, token string) (Principal, er
 	if _, err := uuid.Parse(result.AgentID); err != nil || result.CredentialID == "" || result.Scope == "" {
 		return Principal{}, fmt.Errorf("Fleet verification identity is invalid")
 	}
-	principal := Principal{AgentID: result.AgentID, Scope: result.Scope}
+	principal := Principal{
+		AgentID: result.AgentID,
+		NodeID:  strings.TrimSpace(result.NodeID),
+		Scope:   result.Scope,
+	}
 	if result.ExpiresAt != nil {
 		principal.ExpiresAt = *result.ExpiresAt
 	}

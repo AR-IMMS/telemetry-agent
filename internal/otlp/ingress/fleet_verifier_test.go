@@ -28,7 +28,7 @@ func TestFleetVerifierUsesTLSNoStoreAndOneRequestPerCheck(t *testing.T) {
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"schema_version":1,"active":true,"agent_id":"` + testAgentID + `","credential_id":"otlp-1","scope":"otlp.write"}`))
+		_, _ = w.Write([]byte(`{"schema_version":1,"active":true,"agent_id":"` + testAgentID + `","node_id":"node-1","credential_id":"otlp-1","scope":"otlp.write"}`))
 	}))
 	defer fleet.Close()
 	verifier, err := NewFleetVerifier(fleet.URL, fleet.Client())
@@ -37,7 +37,7 @@ func TestFleetVerifierUsesTLSNoStoreAndOneRequestPerCheck(t *testing.T) {
 	}
 	for range 2 {
 		principal, err := verifier.Verify(context.Background(), token)
-		if err != nil || principal.AgentID != testAgentID || principal.Scope != "otlp.write" {
+		if err != nil || principal.AgentID != testAgentID || principal.NodeID != "node-1" || principal.Scope != "otlp.write" {
 			t.Fatalf("verified principal=%+v, err=%v", principal, err)
 		}
 	}
