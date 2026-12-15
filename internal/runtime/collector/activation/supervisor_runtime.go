@@ -113,6 +113,7 @@ func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReferenc
 	processContext, cancel := context.WithCancel(ctx)
 	defer cancel()
 	processDone := make(chan error, 1)
+	initialEnvFingerprint := CollectorEnvFingerprint(statePath)
 	environment, err := buildSupervisorEnvironment(statePath, collector)
 	if err != nil {
 		return err
@@ -127,7 +128,7 @@ func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReferenc
 	credentialChanged := make(chan struct{}, 1)
 	credentialWatchContext, cancelCredentialWatch := context.WithCancel(processContext)
 	defer cancelCredentialWatch()
-	go watchSupervisorCredential(credentialWatchContext, fleetRepository, managed, credentialReference, credentialChanged)
+	go watchSupervisorCredential(credentialWatchContext, fleetRepository, managed, credentialReference, statePath, initialEnvFingerprint, credentialChanged)
 	readinessDone := make(chan error, 1)
 	go func() {
 		readinessDone <- waitForManagedCollectorReadiness(processContext, collector.HealthEndpoint, collector.ReadinessBody, managedSupervisorStartupTimeout)
@@ -219,7 +220,7 @@ func fleetSupervisorCredentialReference(repository fleetenrollment.AttemptReposi
 	return attempt.CredentialRef, nil
 }
 
-func watchSupervisorCredential(ctx context.Context, fleetRepository fleetenrollment.AttemptRepository, supervisor opampdomain.SupervisorContext, initialReference string, changed chan<- struct{}) {
+func watchSupervisorCredential(ctx context.Context, fleetRepository fleetenrollment.AttemptRepository, supervisor opampdomain.SupervisorContext, initialReference, statePath, initialEnvFingerprint string, changed chan<- struct{}) {
 	ticker := time.NewTicker(managedCredentialPollInterval)
 	defer ticker.Stop()
 	for {
@@ -228,7 +229,8 @@ func watchSupervisorCredential(ctx context.Context, fleetRepository fleetenrollm
 			return
 		case <-ticker.C:
 			current, err := currentSupervisorCredentialReference(fleetRepository, supervisor)
-			if err == nil && current != initialReference {
+			envChanged := strings.TrimSpace(statePath) != "" && CollectorEnvFingerprint(statePath) != initialEnvFingerprint
+			if (err == nil && current != initialReference) || envChanged {
 				select {
 				case changed <- struct{}{}:
 				default:
@@ -285,10 +287,19 @@ func buildSupervisorEnvironment(statePath string, collector SupervisorCollectorO
 	if err != nil {
 		return nil, err
 	}
-	environment := []string{
-		"OTEL_GATEWAY_ENDPOINT=" + collector.GatewayEndpoint,
-		"AR_IMMS_COLLECTOR_STORAGE_DIR=" + storageDir,
+	userEntries, warnings, err := LoadCollectorEnv(statePath)
+	if err != nil {
+		return nil, err
 	}
+	for _, warning := range warnings {
+		fmt.Fprintf(os.Stderr, "collector env warning: %s\n", warning)
+	}
+	environment := make([]string, 0, len(userEntries)+4)
+	environment = append(environment, userEntries...)
+	environment = append(environment,
+		"OTEL_GATEWAY_ENDPOINT="+collector.GatewayEndpoint,
+		"AR_IMMS_COLLECTOR_STORAGE_DIR="+storageDir,
+	)
 	if collector.OTLPTokenFile != "" {
 		environment = append(environment,
 			"AR_IMMS_OTLP_TOKEN_FILE="+collector.OTLPTokenFile,
