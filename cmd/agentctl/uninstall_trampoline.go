@@ -83,9 +83,14 @@ func maybeHandoffSelfUninstall(
 		return false, nil
 	}
 
+	inst := *state.Installation
+	if resolved, resolveErr := filepath.EvalSymlinks(inst.BinaryPath); resolveErr == nil {
+		inst.BinaryPath = resolved
+	}
+
 	err = agentinstallation.ValidateExternalUninstaller(
 		executablePath,
-		*state.Installation,
+		inst,
 	)
 	if !errors.Is(err, agentinstallation.ErrInstalledAgentCannotUninstall) {
 		return false, nil
