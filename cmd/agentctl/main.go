@@ -36,6 +36,7 @@ Quickstart:
 Setup & Lifecycle:
   install     Install and start the Agent as a managed OS service [Admin/root].
   enroll      Enroll this Agent with the Fleet Management Server [Admin/root].
+  env         Manage local Collector environment variables (set, unset, list).
   uninstall   Stop and remove the Agent (--purge wipes state & certs) [Admin/root].
 
 Inspect & Troubleshoot:
@@ -96,6 +97,9 @@ func runLegacy(
 	case "enroll":
 		return runEnrollment(ctx, args[1:], stdout, stderr, deps)
 
+	case "env":
+		return runEnv(ctx, args[1:], stdout, stderr, deps)
+
 	case "service":
 		return runService(ctx, args[1:], stdout, stderr, deps)
 
@@ -131,7 +135,7 @@ func runLegacy(
 }
 
 func suggestCommand(input string) string {
-	known := []string{"status", "doctor", "logs", "dependency", "enroll", "install", "uninstall", "run", "version", "help"}
+	known := []string{"status", "doctor", "logs", "dependency", "enroll", "env", "install", "uninstall", "run", "version", "help"}
 	best, bestDist := "", 3
 	for _, candidate := range known {
 		d := editDistance(input, candidate)
