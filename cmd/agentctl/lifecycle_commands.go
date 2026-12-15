@@ -285,6 +285,27 @@ func runUninstall(
 		}
 	}
 
+	waitIfTrampolineChild()
+	defer cleanupIfTrampolineChild(deps.currentExecutable)
+
+	handedOff, handoffErr := maybeHandoffSelfUninstall(
+		*statePath,
+		*timeout,
+		*purge,
+		deps.currentExecutable,
+		stdout,
+		stderr,
+		nil,
+	)
+	if handoffErr != nil {
+		tui.PrintErrorWithHint(stderr, "uninstall Agent", handoffErr, "")
+		return 1
+	}
+	if handedOff {
+		fmt.Fprintln(stdout, "Continuing uninstall in background temporary uninstaller...")
+		return 0
+	}
+
 	var supervisorStateDir string
 	if *purge {
 		if st, loadErr := newAgentStateStore(*statePath).Load(); loadErr == nil {
