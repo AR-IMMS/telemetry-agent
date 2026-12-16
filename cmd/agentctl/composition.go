@@ -33,6 +33,7 @@ const (
 )
 
 type dependencies struct {
+	stdin                         io.Reader
 	collectPlatform               func() (identity.PlatformInfo, error)
 	downloader                    provisioning.Downloader
 	installDependency             dependencyInstallFunc

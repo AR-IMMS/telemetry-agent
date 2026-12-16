@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -75,6 +76,78 @@ func readSecretFile(_ string, path string) ([]byte, error) {
 		return nil, err
 	}
 	return os.ReadFile(path)
+}
+
+func readCollectorEnvFile(_ string, path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("%s is not a regular file", CollectorEnvFileName)
+	}
+	if err := verifyWindowsSecretACL(path); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
+}
+
+func verifyWindowsSecretACL(path string) error {
+	sd, err := windows.GetNamedSecurityInfo(
+		filepath.Clean(path),
+		windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION,
+	)
+	if err != nil {
+		return fmt.Errorf("inspect %s Windows ACL: %w", CollectorEnvFileName, err)
+	}
+	if sd == nil {
+		return fmt.Errorf("%s has no Windows security descriptor", CollectorEnvFileName)
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return fmt.Errorf("inspect %s Windows DACL: %w", CollectorEnvFileName, err)
+	}
+	if dacl == nil {
+		return fmt.Errorf("%s has unsafe empty Windows DACL", CollectorEnvFileName)
+	}
+
+	var currentUserSID string
+	if tokenUser, tokenErr := windows.GetCurrentProcessToken().GetTokenUser(); tokenErr == nil && tokenUser != nil && tokenUser.User.Sid != nil {
+		currentUserSID = tokenUser.User.Sid.String()
+	}
+
+	for i := uint32(0); i < uint32(dacl.AceCount); i++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(dacl, i, &ace); err != nil {
+			return fmt.Errorf("read %s Windows ACE %d: %w", CollectorEnvFileName, i, err)
+		}
+		if ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			continue
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		if !sid.IsValid() {
+			return fmt.Errorf("%s has invalid Windows ACE SID", CollectorEnvFileName)
+		}
+		sidStr := sid.String()
+		if !isAllowedCollectorEnvSID(sidStr, currentUserSID) {
+			return fmt.Errorf("%s has unsafe Windows ACL permissions (disallowed SID %s)", CollectorEnvFileName, sidStr)
+		}
+	}
+	return nil
+}
+
+func isAllowedCollectorEnvSID(sidStr, currentUserSID string) bool {
+	switch sidStr {
+	case "S-1-5-18", // LocalSystem
+		"S-1-5-32-544", // BUILTIN\Administrators
+		"S-1-3-4":      // Owner Rights
+		return true
+	}
+	if currentUserSID != "" && sidStr == currentUserSID {
+		return true
+	}
+	return strings.HasPrefix(sidStr, "S-1-5-80-") // NT SERVICE\*
 }
 
 func syncDirectory(string) error { return nil }

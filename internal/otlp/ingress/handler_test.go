@@ -80,12 +80,12 @@ func TestIngressOverwritesEveryClientAgentIDBeforeForwarding(t *testing.T) {
 	}))
 	defer gateway.Close()
 	handler, err := NewHandler(verifierFunc(func(context.Context, string) (Principal, error) {
-		return Principal{AgentID: "verified-agent", Scope: "otlp.write", ExpiresAt: time.Now().Add(time.Hour)}, nil
+		return Principal{AgentID: "verified-agent", NodeID: "verified-node", Scope: "otlp.write", ExpiresAt: time.Now().Add(time.Hour)}, nil
 	}), gateway.URL, gateway.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := `{"resourceMetrics":[{"resource":{"attributes":[{"key":"agent_id","value":{"stringValue":"spoofed"}},{"key":"host.name","value":{"stringValue":"host"}}]},"scopeMetrics":[{"metrics":[{"name":"m","gauge":{"dataPoints":[{"attributes":[{"key":"agent_id","value":{"stringValue":"spoofed-point"}}]}]}}]}]}]}`
+	body := `{"resourceMetrics":[{"resource":{"attributes":[{"key":"agent_id","value":{"stringValue":"spoofed"}},{"key":"node_id","value":{"stringValue":"spoofed-node"}},{"key":"host.name","value":{"stringValue":"host"}}]},"scopeMetrics":[{"metrics":[{"name":"m","gauge":{"dataPoints":[{"attributes":[{"key":"agent_id","value":{"stringValue":"spoofed-point"}},{"key":"node_id","value":{"stringValue":"spoofed-point-node"}}]}]}}]}]}]}`
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, testRequest("/v1/metrics", body, "Bearer "+strings.Repeat("v", 32)))
 	if response.Code != http.StatusOK {
@@ -100,11 +100,27 @@ func TestIngressOverwritesEveryClientAgentIDBeforeForwarding(t *testing.T) {
 	}
 	resources := payload["resourceMetrics"].([]any)
 	attrs := resources[0].(map[string]any)["resource"].(map[string]any)["attributes"].([]any)
-	if len(attrs) != 2 {
+	if len(attrs) != 3 {
 		t.Fatalf("resource attributes=%v", attrs)
 	}
 	if attrs[1].(map[string]any)["value"].(map[string]any)["stringValue"] != "verified-agent" {
 		t.Fatalf("verified agent_id absent: %v", attrs)
+	}
+	if attrs[2].(map[string]any)["key"] != "node_id" || attrs[2].(map[string]any)["value"].(map[string]any)["stringValue"] != "verified-node" {
+		t.Fatalf("verified node_id absent: %v", attrs)
+	}
+
+	// Empty NodeID still scrubs spoofed node_id without attaching empty node_id attribute.
+	emptyNodeHandler, err := NewHandler(verifierFunc(func(context.Context, string) (Principal, error) {
+		return Principal{AgentID: "verified-agent", Scope: "otlp.write"}, nil
+	}), gateway.URL, gateway.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp2 := httptest.NewRecorder()
+	emptyNodeHandler.ServeHTTP(resp2, testRequest("/v1/metrics", body, "Bearer "+strings.Repeat("v", 32)))
+	if resp2.Code != http.StatusOK || strings.Contains(string(forwarded), "spoofed") || strings.Contains(string(forwarded), `"node_id"`) {
+		t.Fatalf("empty node_id leaked or attached: code=%d body=%s", resp2.Code, forwarded)
 	}
 }
 
@@ -120,7 +136,7 @@ func TestIngressSupportsProtobufAndGzipAcrossAllSignals(t *testing.T) {
 	defer gateway.Close()
 
 	handler, err := NewHandler(verifierFunc(func(context.Context, string) (Principal, error) {
-		return Principal{AgentID: "verified-agent", Scope: "otlp.write"}, nil
+		return Principal{AgentID: "verified-agent", NodeID: "verified-node", Scope: "otlp.write"}, nil
 	}), gateway.URL, gateway.Client())
 	if err != nil {
 		t.Fatal(err)
@@ -132,12 +148,13 @@ func TestIngressSupportsProtobufAndGzipAcrossAllSignals(t *testing.T) {
 			ResourceLogs: []*logspb.ResourceLogs{{
 				Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{
 					strKV("agent_id", "spoofed-res"),
+					strKV("node_id", "spoofed-res-node"),
 					strKV("host.name", "edge-01"),
 				}},
 				ScopeLogs: []*logspb.ScopeLogs{{
-					Scope: &commonpb.InstrumentationScope{Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-scope")}},
+					Scope: &commonpb.InstrumentationScope{Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-scope"), strKV("node_id", "spoofed-scope-node")}},
 					LogRecords: []*logspb.LogRecord{{
-						Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-log"), strKV("level", "error")},
+						Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-log"), strKV("node_id", "spoofed-log-node"), strKV("level", "error")},
 					}},
 				}},
 			}},
@@ -159,22 +176,25 @@ func TestIngressSupportsProtobufAndGzipAcrossAllSignals(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertAttrValue(t, got.ResourceLogs[0].Resource.Attributes, "agent_id", "verified-agent")
+		assertAttrValue(t, got.ResourceLogs[0].Resource.Attributes, "node_id", "verified-node")
 		assertNoAttr(t, got.ResourceLogs[0].ScopeLogs[0].Scope.Attributes, "agent_id")
+		assertNoAttr(t, got.ResourceLogs[0].ScopeLogs[0].Scope.Attributes, "node_id")
 		assertNoAttr(t, got.ResourceLogs[0].ScopeLogs[0].LogRecords[0].Attributes, "agent_id")
+		assertNoAttr(t, got.ResourceLogs[0].ScopeLogs[0].LogRecords[0].Attributes, "node_id")
 		assertAttrValue(t, got.ResourceLogs[0].ScopeLogs[0].LogRecords[0].Attributes, "level", "error")
 	})
 
 	t.Run("traces_protobuf", func(t *testing.T) {
 		raw, err := proto.Marshal(&tracecollectorpb.ExportTraceServiceRequest{
 			ResourceSpans: []*tracepb.ResourceSpans{{
-				Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-res")}},
+				Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-res"), strKV("node_id", "spoofed-res-node")}},
 				ScopeSpans: []*tracepb.ScopeSpans{{
-					Scope: &commonpb.InstrumentationScope{Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-scope")}},
+					Scope: &commonpb.InstrumentationScope{Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-scope"), strKV("node_id", "spoofed-scope-node")}},
 					Spans: []*tracepb.Span{{
 						Name:       "order",
-						Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-span"), strKV("http.method", "GET")},
-						Events:     []*tracepb.Span_Event{{Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-ev")}}},
-						Links:      []*tracepb.Span_Link{{Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-link")}}},
+						Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-span"), strKV("node_id", "spoofed-span-node"), strKV("http.method", "GET")},
+						Events:     []*tracepb.Span_Event{{Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-ev"), strKV("node_id", "spoofed-ev-node")}}},
+						Links:      []*tracepb.Span_Link{{Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-link"), strKV("node_id", "spoofed-link-node")}}},
 					}},
 				}},
 			}},
@@ -193,22 +213,27 @@ func TestIngressSupportsProtobufAndGzipAcrossAllSignals(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertAttrValue(t, got.ResourceSpans[0].Resource.Attributes, "agent_id", "verified-agent")
+		assertAttrValue(t, got.ResourceSpans[0].Resource.Attributes, "node_id", "verified-node")
 		sp := got.ResourceSpans[0].ScopeSpans[0].Spans[0]
 		assertNoAttr(t, sp.Attributes, "agent_id")
+		assertNoAttr(t, sp.Attributes, "node_id")
 		assertNoAttr(t, sp.Events[0].Attributes, "agent_id")
+		assertNoAttr(t, sp.Events[0].Attributes, "node_id")
 		assertNoAttr(t, sp.Links[0].Attributes, "agent_id")
+		assertNoAttr(t, sp.Links[0].Attributes, "node_id")
 	})
 
 	t.Run("metrics_protobuf_gzip", func(t *testing.T) {
 		raw, err := proto.Marshal(&metricscollectorpb.ExportMetricsServiceRequest{
 			ResourceMetrics: []*metricspb.ResourceMetrics{{
+				Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{strKV("node_id", "spoofed-res-node")}},
 				ScopeMetrics: []*metricspb.ScopeMetrics{{
 					Metrics: []*metricspb.Metric{{
 						Name: "m",
 						Data: &metricspb.Metric_Gauge{Gauge: &metricspb.Gauge{
 							DataPoints: []*metricspb.NumberDataPoint{{
-								Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-dp")},
-								Exemplars:  []*metricspb.Exemplar{{FilteredAttributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-ex")}}},
+								Attributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-dp"), strKV("node_id", "spoofed-dp-node")},
+								Exemplars:  []*metricspb.Exemplar{{FilteredAttributes: []*commonpb.KeyValue{strKV("agent_id", "spoofed-ex"), strKV("node_id", "spoofed-ex-node")}}},
 							}},
 						}},
 					}},
@@ -229,9 +254,12 @@ func TestIngressSupportsProtobufAndGzipAcrossAllSignals(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertAttrValue(t, got.ResourceMetrics[0].Resource.Attributes, "agent_id", "verified-agent")
+		assertAttrValue(t, got.ResourceMetrics[0].Resource.Attributes, "node_id", "verified-node")
 		dp := got.ResourceMetrics[0].ScopeMetrics[0].Metrics[0].GetGauge().DataPoints[0]
 		assertNoAttr(t, dp.Attributes, "agent_id")
+		assertNoAttr(t, dp.Attributes, "node_id")
 		assertNoAttr(t, dp.Exemplars[0].FilteredAttributes, "agent_id")
+		assertNoAttr(t, dp.Exemplars[0].FilteredAttributes, "node_id")
 	})
 }
 

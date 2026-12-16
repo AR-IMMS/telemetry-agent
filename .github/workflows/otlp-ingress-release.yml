@@ -1,0 +1,80 @@
+name: Publish OTLP Ingress Image
+
+on:
+  push:
+    branches: [main, dev]
+    paths:
+      - cmd/otlp-ingress/**
+      - internal/otlp/ingress/**
+      - infra/observability/otlp-ingress/**
+      - go.mod
+      - go.sum
+      - .github/workflows/otlp-ingress-release.yml
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - cmd/otlp-ingress/**
+      - internal/otlp/ingress/**
+      - infra/observability/otlp-ingress/**
+      - go.mod
+      - go.sum
+      - .github/workflows/otlp-ingress-release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-publish:
+    name: Build & Publish otlp-ingress
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/ar-imms/otlp-ingress
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push Docker image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/observability/otlp-ingress/Dockerfile
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Record pinned image digest
+        run: |
+          echo "Image: ghcr.io/ar-imms/otlp-ingress" >> "$GITHUB_STEP_SUMMARY"
+          echo "Digest: ${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Pinned: ghcr.io/ar-imms/otlp-ingress@${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"

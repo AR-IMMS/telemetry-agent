@@ -18,6 +18,7 @@ Quickstart:
 Setup & Lifecycle:
   install     Install and start the Agent as a managed OS service [Admin/root].
   enroll      Enroll this Agent with the Fleet Management Server [Admin/root].
+  env         Manage local Collector environment variables (set, unset, list).
   uninstall   Stop and remove the Agent (--purge wipes state & certs) [Admin/root].
 
 Inspect & Troubleshoot:

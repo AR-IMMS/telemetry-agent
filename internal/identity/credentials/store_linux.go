@@ -81,6 +81,10 @@ func readSecretFile(directory, path string) ([]byte, error) {
 	return io.ReadAll(file)
 }
 
+func readCollectorEnvFile(directory, path string) ([]byte, error) {
+	return readSecretFile(directory, path)
+}
+
 func syncDirectory(directory string) error {
 	file, err := os.Open(directory)
 	if err != nil {
