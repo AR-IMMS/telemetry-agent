@@ -5,6 +5,7 @@ on:
     branches: [main, dev, chore/v0.1.4a-next]
   pull_request:
     branches: [main, dev, 'feat/**', chore/v0.1.4a-next]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -110,7 +111,7 @@ jobs:
         run: ./scripts/check-architecture.ps1
 
       - name: Build PR-06 Agent and current Agent for native service lifecycle E2E
-        if: github.event_name == 'pull_request' && (github.event.pull_request.number == 30 || github.event.pull_request.number == 36 || github.event.pull_request.number == 39 || github.event.pull_request.number == 40)
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))
         shell: pwsh
         run: |
           $legacySource = Join-Path $env:RUNNER_TEMP 'pr07-legacy-source'
@@ -140,7 +141,7 @@ jobs:
           "AR_IMMS_PR07C_SERVICE_EVIDENCE_DIR=$evidenceDirectory" | Add-Content $env:GITHUB_ENV
 
       - name: Native service upgrade, migration, rollback, restart, and uninstall E2E
-        if: github.event_name == 'pull_request' && (github.event.pull_request.number == 30 || github.event.pull_request.number == 36 || github.event.pull_request.number == 39 || github.event.pull_request.number == 40)
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))
         shell: pwsh
         run: |
           $testBinary = Join-Path $env:RUNNER_TEMP 'pr07-native-service.test'
@@ -168,8 +169,15 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Native Linux service lifecycle E2E failed: $LASTEXITCODE" }
           }
 
+      - name: Collect Linux systemd journal on failure
+        if: failure() && runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p "${{ runner.temp }}/pr07c-native-service-evidence"
+          sudo journalctl -u ar-imms-telemetry-agent --no-pager -n 150 2>&1 | tee "${{ runner.temp }}/pr07c-native-service-evidence/journalctl.log" >/dev/null || true
+
       - name: Upload native service lifecycle evidence
-        if: always() && github.event_name == 'pull_request' && (github.event.pull_request.number == 30 || github.event.pull_request.number == 36 || github.event.pull_request.number == 39 || github.event.pull_request.number == 40)
+        if: always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')))
         uses: actions/upload-artifact@v6
         with:
           name: pr07c-native-service-${{ runner.os }}
@@ -185,11 +193,28 @@ jobs:
           version: v2.15.0
           args: ./internal/identity/fleetenrollment/...
 
-      - name: Protected enrollment application with provisional Mock Fleet
-        if: github.event_name == 'pull_request' && github.event.pull_request.number == 40
-        env:
-          AR_IMMS_REQUIRE_PROTECTED_ENROLLMENT_TEST: '1'
-        run: go test ./internal/identity/enrollment/application -run '^TestEnrollmentApplicationStoresCredentialFromProvisionalMockFleetExchange$' -count=1 -v
+      - name: Installer script syntax and contract checks
+        shell: pwsh
+        run: |
+          if ($IsWindows) {
+            $errors = $null
+            $tokens = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'scripts/install/install.ps1').Path, [ref]$tokens, [ref]$errors)
+            if ($errors -and $errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error $_.Message }
+              exit 1
+            }
+            $raw = Get-Content -Raw scripts/install/install.ps1
+            if ($raw -notmatch 'AR-IMMS\\Telemetry Agent' -or $raw -notmatch '\$GatewayEndpoint' -or $raw -notmatch '\$IngressCaFile') {
+              throw 'install.ps1 missing expected install path or GatewayEndpoint/IngressCaFile parameters'
+            }
+          } else {
+            bash -n scripts/install/install.sh
+            if ($LASTEXITCODE -ne 0) { throw 'install.sh syntax check failed' }
+          }
+
+      - name: OTLP Ingress cache, NATS eviction, and credential rotation tests
+        run: go test -count=1 -v ./internal/otlp/ingress ./cmd/otlp-ingress ./internal/identity/fleetenrollment/...
 
       - name: Fleet enrollment production CLI with protected Windows credentials
         if: runner.os == 'Windows'
@@ -197,9 +222,9 @@ jobs:
           AR_IMMS_REQUIRE_PROTECTED_ENROLLMENT_TEST: '1'
         run: go test ./cmd/agentctl -run '^TestRunEnrollmentFleetProductionPathPersistsAndExplicitlyProvisions$' -count=1 -v
 
-      - name: Race-sensitive state and uninstall tests
-        if: github.event_name == 'pull_request' && (github.event.pull_request.number == 39 || github.event.pull_request.number == 40)
-        run: go test -race ./internal/agentstate ./internal/identity/sqlite ./internal/identity/enrollment/sqlite ./internal/runtime/collector/activation ./cmd/agentctl -count=1
+      - name: Race-sensitive state, enrollment, ingress, and runtime tests (Linux)
+        if: runner.os == 'Linux'
+        run: go test -race ./internal/agentstate ./internal/identity/... ./internal/otlp/ingress ./internal/runtime/collector/activation ./cmd/agentctl ./cmd/otlp-ingress -count=1
 
       - name: Agent-managed Supervisor fallback and OTLP E2E
         env:
