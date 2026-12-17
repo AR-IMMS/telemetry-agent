@@ -115,6 +115,7 @@ jobs:
         shell: pwsh
         run: |
           $legacySource = Join-Path $env:RUNNER_TEMP 'pr07-legacy-source'
+          $mergedConfigs = Join-Path $env:RUNNER_TEMP 'pr07-merged-configs'
           $binaryName = if ($IsWindows) { 'agentctl.exe' } else { 'agentctl' }
           $legacyBinary = Join-Path $env:RUNNER_TEMP "pr07-legacy-$binaryName"
           $currentBinary = Join-Path $env:RUNNER_TEMP "pr07-current-$binaryName"
@@ -123,6 +124,10 @@ jobs:
           git worktree add --detach $legacySource origin/chore/v0.1.4a-next
           if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the PR-06 Agent source for upgrade verification' }
           try {
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $mergedConfigs
+            New-Item -ItemType Directory -Force -Path $mergedConfigs | Out-Null
+            Copy-Item -Recurse -Force (Join-Path $legacySource 'configs\*') $mergedConfigs
+            Copy-Item -Recurse -Force (Join-Path $env:GITHUB_WORKSPACE 'configs\*') $mergedConfigs
             Push-Location $legacySource
             try {
               go build -o $legacyBinary ./cmd/agentctl
@@ -137,7 +142,7 @@ jobs:
           }
           "AR_IMMS_PR07C_LEGACY_AGENTCTL_BINARY=$legacyBinary" | Add-Content $env:GITHUB_ENV
           "AR_IMMS_PR07C_AGENTCTL_BINARY=$currentBinary" | Add-Content $env:GITHUB_ENV
-          "AR_IMMS_PR07C_CONFIG_ROOT=$(Join-Path $env:GITHUB_WORKSPACE 'configs')" | Add-Content $env:GITHUB_ENV
+          "AR_IMMS_PR07C_CONFIG_ROOT=$mergedConfigs" | Add-Content $env:GITHUB_ENV
           "AR_IMMS_PR07C_SERVICE_EVIDENCE_DIR=$evidenceDirectory" | Add-Content $env:GITHUB_ENV
 
       - name: Native service upgrade, migration, rollback, restart, and uninstall E2E
