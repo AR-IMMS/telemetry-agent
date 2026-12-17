@@ -23,7 +23,8 @@ func TestSelectSupervisorArtifactPinsSupportedPlatform(t *testing.T) {
 		wantHash string
 	}{
 		{platform: identity.PlatformInfo{OS: "windows", Architecture: "amd64"}, name: "windows", wantFile: "opampsupervisor_0.165.0_windows_amd64.exe", wantHash: "833785f5a4d4eed0d3156ea929935e8a220d76184ee18ba36960864ad097839a"},
-		{platform: identity.PlatformInfo{OS: "linux", Architecture: "amd64"}, name: "linux", wantFile: "opampsupervisor_0.165.0_linux_amd64", wantHash: "e80ed475476fcf261d7cb7c8204d63530a40bd7ae3551cbbd4095d482ace2f8c"},
+		{platform: identity.PlatformInfo{OS: "linux", Architecture: "amd64"}, name: "linux-amd64", wantFile: "opampsupervisor_0.165.0_linux_amd64", wantHash: "e80ed475476fcf261d7cb7c8204d63530a40bd7ae3551cbbd4095d482ace2f8c"},
+		{platform: identity.PlatformInfo{OS: "linux", Architecture: "arm64"}, name: "linux-arm64", wantFile: "opampsupervisor_0.165.0_linux_arm64", wantHash: "0e9b720ebde765384a256049050e00a15f574188b6b3fa9be928afd9eca94d89"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			artifact, err := SelectSupervisorArtifact(test.platform)
@@ -40,9 +41,42 @@ func TestSelectSupervisorArtifactPinsSupportedPlatform(t *testing.T) {
 	}
 }
 
+func TestSelectSupervisorArtifactWithMirrorBaseURL(t *testing.T) {
+	artifact, err := SelectSupervisorArtifactWithBaseURL(identity.PlatformInfo{OS: "linux", Architecture: "arm64"}, "https://mirror.corp.internal/ar-imms")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantURL := "https://mirror.corp.internal/ar-imms/opampsupervisor_0.165.0_linux_arm64"
+	if artifact.URL != wantURL || artifact.SHA256 != "0e9b720ebde765384a256049050e00a15f574188b6b3fa9be928afd9eca94d89" {
+		t.Fatalf("unexpected mirror artifact: %+v", artifact)
+	}
+	if _, err := SelectSupervisorArtifactWithBaseURL(identity.PlatformInfo{OS: "linux", Architecture: "arm64"}, "http://insecure.example/mirror"); err == nil {
+		t.Fatal("expected insecure http non-loopback mirror URL to fail")
+	}
+}
+
+func TestSelectArtifactWithLinuxArm64AndAirGappedMirror(t *testing.T) {
+	if _, err := SelectArtifact(identity.PlatformInfo{OS: "linux", Architecture: "arm64"}); err == nil {
+		t.Fatal("expected unpinned linux/arm64 Collector to fail closed")
+	}
+	t.Setenv("AR_IMMS_COLLECTOR_ARM64_SHA256", strings.Repeat("d", 64))
+	art, err := SelectArtifactWithOptions(identity.PlatformInfo{OS: "linux", Architecture: "arm64"}, ArtifactOptions{
+		BaseURL: "https://mirror.corp.internal/releases",
+	})
+	if err != nil {
+		t.Fatalf("SelectArtifactWithOptions(linux/arm64): %v", err)
+	}
+	if art.URL != "https://mirror.corp.internal/releases/ar-imms-otelcol_0.2.0_linux_arm64.tar.gz" || art.ArchiveSHA256 != strings.Repeat("d", 64) {
+		t.Fatalf("unexpected mirror collector artifact: %+v", art)
+	}
+}
+
 func TestSelectSupervisorArtifactRejectsUnsupportedPlatform(t *testing.T) {
-	if _, err := SelectSupervisorArtifact(identity.PlatformInfo{OS: "linux", Architecture: "arm64"}); err == nil {
+	if _, err := SelectSupervisorArtifact(identity.PlatformInfo{OS: "linux", Architecture: "386"}); err == nil {
 		t.Fatal("unsupported Supervisor architecture was accepted")
+	}
+	if _, err := SelectSupervisorArtifact(identity.PlatformInfo{OS: "darwin", Architecture: "arm64"}); err == nil {
+		t.Fatal("unsupported Supervisor OS was accepted")
 	}
 }
 

@@ -19,7 +19,8 @@ function Install-ArImmsAgent {
         [string]$Env = $env:AR_IMMS_ENV,
         [string[]]$HostTag = @(),
         [string]$Version = $(if ($env:AR_IMMS_AGENT_VERSION) { $env:AR_IMMS_AGENT_VERSION } else { "v0.2.0" }),
-        [string]$BaseUrl = $(if ($env:AR_IMMS_RELEASE_BASE_URL) { $env:AR_IMMS_RELEASE_BASE_URL } else { "https://github.com/ar-imms/telemetry-agent/releases/download" })
+        [string]$BaseUrl = $(if ($env:AR_IMMS_RELEASE_BASE_URL) { $env:AR_IMMS_RELEASE_BASE_URL } else { "https://github.com/ar-imms/telemetry-agent/releases/download" }),
+        [string]$ArtifactBaseUrl = $env:AR_IMMS_ARTIFACT_BASE_URL
     )
 
     $ErrorActionPreference = "Stop"
@@ -97,6 +98,9 @@ function Install-ArImmsAgent {
         }
         if (-not [string]::IsNullOrWhiteSpace($Env)) {
             $installArgs += @("--env", $Env)
+        }
+        if (-not [string]::IsNullOrWhiteSpace($ArtifactBaseUrl)) {
+            $installArgs += @("--artifact-base-url", $ArtifactBaseUrl)
         }
         foreach ($tag in $HostTag) {
             if (-not [string]::IsNullOrWhiteSpace($tag)) {

@@ -9,6 +9,7 @@ set -euo pipefail
 
 VERSION="${AR_IMMS_AGENT_VERSION:-v0.2.0}"
 BASE_URL="${AR_IMMS_RELEASE_BASE_URL:-https://github.com/ar-imms/telemetry-agent/releases/download}"
+ARTIFACT_BASE_URL="${AR_IMMS_ARTIFACT_BASE_URL:-}"
 INSTALL_BIN="/usr/local/bin/agentctl"
 
 TOKEN=""
@@ -20,14 +21,15 @@ HOST_TAGS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --token)         TOKEN="${2:-}"; shift 2 ;;
-    --fleet-url)     FLEET_URL="${2:-}"; shift 2 ;;
-    --opamp-url)     OPAMP_URL="${2:-}"; shift 2 ;;
-    --fleet-ca-file) FLEET_CA_FILE="${2:-}"; shift 2 ;;
-    --env)           ENV_NAME="${2:-}"; shift 2 ;;
-    --host-tag)      HOST_TAGS+=("${2:-}"); shift 2 ;;
-    --version)       VERSION="${2:-}"; shift 2 ;;
-    --base-url)      BASE_URL="${2:-}"; shift 2 ;;
+    --token)             TOKEN="${2:-}"; shift 2 ;;
+    --fleet-url)         FLEET_URL="${2:-}"; shift 2 ;;
+    --opamp-url)         OPAMP_URL="${2:-}"; shift 2 ;;
+    --fleet-ca-file)     FLEET_CA_FILE="${2:-}"; shift 2 ;;
+    --env)               ENV_NAME="${2:-}"; shift 2 ;;
+    --host-tag)          HOST_TAGS+=("${2:-}"); shift 2 ;;
+    --version)           VERSION="${2:-}"; shift 2 ;;
+    --base-url)          BASE_URL="${2:-}"; shift 2 ;;
+    --artifact-base-url) ARTIFACT_BASE_URL="${2:-}"; shift 2 ;;
     *)
       echo "Unknown option: $1" >&2
       exit 2
@@ -110,6 +112,9 @@ if [[ -n "$FLEET_CA_FILE" ]]; then
 fi
 if [[ -n "$ENV_NAME" ]]; then
   INSTALL_ARGS+=(--env "$ENV_NAME")
+fi
+if [[ -n "$ARTIFACT_BASE_URL" ]]; then
+  INSTALL_ARGS+=(--artifact-base-url "$ARTIFACT_BASE_URL")
 fi
 for tag in "${HOST_TAGS[@]}"; do
   INSTALL_ARGS+=(--host-tag "$tag")
