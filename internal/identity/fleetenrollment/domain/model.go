@@ -134,6 +134,16 @@ func (r EnrollmentResponse) Validate(expectedAgentID string) error {
 	return nil
 }
 
+// DesiredPackage describes a fleet-advertised binary update for one OS/arch target.
+type DesiredPackage struct {
+	SchemaVersion int    `json:"schema_version"`
+	PackageName   string `json:"package_name"`
+	Version       string `json:"version"`
+	DownloadURL   string `json:"download_url"`
+	SHA256        string `json:"sha256"`
+	HasUpdate     bool   `json:"-"`
+}
+
 func isLoopback(host string) bool {
 	switch strings.ToLower(host) {
 	case "localhost", "127.0.0.1", "::1":

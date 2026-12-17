@@ -178,6 +178,46 @@ func TestClientRotateOTLPSendsBearerAndValidatesNoStore(t *testing.T) {
 	}
 }
 
+func TestClientGetDesiredPackageHandlesNoContentAndOK(t *testing.T) {
+	statusCode := http.StatusNoContent
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/agents/self/desired-package" || r.Method != http.MethodGet {
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		if r.URL.Query().Get("os") != "linux" || r.URL.Query().Get("arch") != "arm64" {
+			t.Fatalf("unexpected query: %s", r.URL.RawQuery)
+		}
+		if r.Header.Get("Authorization") != "Bearer opamp-secret-token" {
+			t.Fatalf("missing OpAMP bearer header: %q", r.Header.Get("Authorization"))
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(statusCode)
+		if statusCode == http.StatusOK {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"schema_version": 1,
+				"package_name":   "agentctl",
+				"version":        "0.2.1",
+				"download_url":   "https://mirror.internal/agentctl",
+				"sha256":         strings.Repeat("c", 64),
+			})
+		}
+	}))
+	defer server.Close()
+	origin, _ := domain.ParseOrigin(server.URL)
+	pkgClient := NewClient(server.Client()).(interface {
+		GetDesiredPackage(context.Context, domain.Origin, string, string, string) (domain.DesiredPackage, error)
+	})
+	got, err := pkgClient.GetDesiredPackage(context.Background(), origin, "opamp-secret-token", "linux", "arm64")
+	if err != nil || got.HasUpdate {
+		t.Fatalf("204 expected no update, got %+v err=%v", got, err)
+	}
+	statusCode = http.StatusOK
+	got, err = pkgClient.GetDesiredPackage(context.Background(), origin, "opamp-secret-token", "linux", "arm64")
+	if err != nil || !got.HasUpdate || got.Version != "0.2.1" || got.PackageName != "agentctl" {
+		t.Fatalf("200 expected update, got %+v err=%v", got, err)
+	}
+}
+
 func TestClientRejectsCredentialResponseWithoutNoStore(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)

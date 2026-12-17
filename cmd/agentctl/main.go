@@ -106,6 +106,9 @@ func runLegacy(
 	case "install":
 		return runInstall(ctx, args[1:], stdout, stderr, deps)
 
+	case "upgrade":
+		return runUpgrade(ctx, args[1:], stdout, stderr, deps)
+
 	case "uninstall":
 		return runUninstall(ctx, args[1:], stdout, stderr, deps)
 
@@ -135,7 +138,7 @@ func runLegacy(
 }
 
 func suggestCommand(input string) string {
-	known := []string{"status", "doctor", "logs", "dependency", "enroll", "env", "install", "uninstall", "run", "version", "help"}
+	known := []string{"status", "doctor", "logs", "dependency", "enroll", "env", "install", "upgrade", "uninstall", "run", "version", "help"}
 	best, bestDist := "", 3
 	for _, candidate := range known {
 		d := editDistance(input, candidate)

@@ -245,3 +245,11 @@ func startFleetOTLPRotationLoop(ctx context.Context, statePath string) {
 	}
 	loop.Run(ctx)
 }
+
+func startFleetUpgradeLoop(ctx context.Context, statePath string) {
+	loop, err := buildFleetUpgradeLoop(statePath, "", false)
+	if err != nil {
+		return
+	}
+	loop.Run(ctx)
+}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	nethttp "net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -178,6 +179,58 @@ func (c httpClient) RotateOTLP(ctx context.Context, origin domain.Origin, agentI
 		Scope:     payload.Scope,
 		ExpiresAt: payload.ExpiresAt,
 	}, nil
+}
+
+// GetDesiredPackage queries Fleet Manager for a target binary upgrade package.
+func (c httpClient) GetDesiredPackage(ctx context.Context, origin domain.Origin, opampToken, osName, arch string) (domain.DesiredPackage, error) {
+	var out domain.DesiredPackage
+	if _, err := domain.ParseOrigin(origin.String()); err != nil {
+		return out, err
+	}
+	if strings.TrimSpace(opampToken) == "" {
+		return out, fmt.Errorf("OpAMP bearer token is required")
+	}
+	query := url.Values{}
+	if strings.TrimSpace(osName) != "" {
+		query.Set("os", strings.ToLower(strings.TrimSpace(osName)))
+	}
+	if strings.TrimSpace(arch) != "" {
+		query.Set("arch", strings.ToLower(strings.TrimSpace(arch)))
+	}
+	endpoint := origin.String() + "/v1/agents/self/desired-package"
+	if encoded := query.Encode(); encoded != "" {
+		endpoint += "?" + encoded
+	}
+	request, err := nethttp.NewRequestWithContext(ctx, nethttp.MethodGet, endpoint, nil)
+	if err != nil {
+		return out, fmt.Errorf("create desired-package request")
+	}
+	request.Header.Set("Authorization", "Bearer "+opampToken)
+	request.Header.Set("Accept", "application/json, application/problem+json")
+	response, err := c.client.Do(request)
+	if err != nil {
+		return out, fmt.Errorf("send desired-package request: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode == nethttp.StatusNoContent {
+		return out, nil
+	}
+	if response.StatusCode != nethttp.StatusOK {
+		return out, decodeProblem(response)
+	}
+	if !hasNoStore(response.Header.Get("Cache-Control")) {
+		return out, fmt.Errorf("fleet desired-package response must include Cache-Control: no-store")
+	}
+	decoder := json.NewDecoder(io.LimitReader(response.Body, maxResponseBytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&out); err != nil || out.SchemaVersion != 1 {
+		return domain.DesiredPackage{}, fmt.Errorf("decode desired-package response")
+	}
+	if strings.TrimSpace(out.PackageName) == "" || strings.TrimSpace(out.Version) == "" || strings.TrimSpace(out.DownloadURL) == "" || len(strings.TrimSpace(out.SHA256)) != 64 {
+		return domain.DesiredPackage{}, fmt.Errorf("fleet desired-package response is invalid")
+	}
+	out.HasUpdate = true
+	return out, nil
 }
 
 func (c httpClient) post(ctx context.Context, origin domain.Origin, path string, value any, successCodes []int) (domain.EnrollmentResponse, error) {
