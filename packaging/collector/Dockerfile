@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
-FROM golang:1.26.11-bookworm AS builder
+FROM golang:1.26.12-bookworm AS builder
+ARG TARGETARCH=amd64
 WORKDIR /src
 ENV CGO_ENABLED=0
 RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \
@@ -10,19 +11,22 @@ COPY components/ ./components/
 RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \
     --mount=type=cache,target=/root/.cache/go-build,sharing=locked \
     cd components && go mod tidy && cd /src \
-    && GOMAXPROCS=2 GOFLAGS=-p=2 builder --config=builder-config.yaml
-RUN ./_build/ar-imms-otelcol --version | grep -F 'version 0.2.0' \
+    && GOMAXPROCS=2 GOFLAGS=-p=2 builder --config=builder-config.yaml --skip-compilation \
+    && cd _build \
+    && go get golang.org/x/net@v0.64.0 \
+    && go mod tidy \
+    && GOOS=linux GOARCH=${TARGETARCH} GOMAXPROCS=2 GOFLAGS=-p=2 go build -trimpath -tags grpcnotrace -ldflags="-s -w" -o ar-imms-otelcol .
+RUN ./_build/ar-imms-otelcol --version | grep -F 'version 0.2.1' \
     && ./_build/ar-imms-otelcol components \
     && ./_build/ar-imms-otelcol validate --config=smoke.yaml
 RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \
     --mount=type=cache,target=/root/.cache/go-build,sharing=locked \
-    GOOS=windows GOARCH=amd64 GOMAXPROCS=2 GOFLAGS=-p=2 builder --config=builder-config.yaml
+    if [ "${TARGETARCH}" = "amd64" ]; then cd _build && GOOS=windows GOARCH=amd64 GOMAXPROCS=2 GOFLAGS=-p=2 go build -trimpath -tags grpcnotrace -ldflags="-s -w" -o ar-imms-otelcol.exe .; fi
 RUN mkdir -p /out \
-    && tar -C _build -czf /out/ar-imms-otelcol_0.2.0_linux_amd64.tar.gz ar-imms-otelcol \
-    && tar -C _build -czf /out/ar-imms-otelcol_0.2.0_windows_amd64.tar.gz ar-imms-otelcol.exe \
+    && tar -C _build -czf /out/ar-imms-otelcol_0.2.1_linux_${TARGETARCH}.tar.gz ar-imms-otelcol \
     && cd /out \
-    && sha256sum ar-imms-otelcol_0.2.0_linux_amd64.tar.gz > ar-imms-otelcol_0.2.0_linux_amd64.tar.gz.sha256 \
-    && sha256sum ar-imms-otelcol_0.2.0_windows_amd64.tar.gz > ar-imms-otelcol_0.2.0_windows_amd64.tar.gz.sha256
+    && sha256sum ar-imms-otelcol_0.2.1_linux_${TARGETARCH}.tar.gz > ar-imms-otelcol_0.2.1_linux_${TARGETARCH}.tar.gz.sha256 \
+    && if [ "${TARGETARCH}" = "amd64" ]; then tar -C /src/_build -czf /out/ar-imms-otelcol_0.2.1_windows_amd64.tar.gz ar-imms-otelcol.exe && sha256sum ar-imms-otelcol_0.2.1_windows_amd64.tar.gz > ar-imms-otelcol_0.2.1_windows_amd64.tar.gz.sha256; fi
 
 FROM scratch AS artifact
 COPY --from=builder /out/ /

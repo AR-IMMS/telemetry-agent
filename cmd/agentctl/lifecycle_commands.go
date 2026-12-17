@@ -46,6 +46,7 @@ func runInstall(
 	opampServerURL := flags.String("opamp-server-url", "", "Fleet OpAMP server endpoint; required for new installs")
 	opampCredentialSource := flags.String("opamp-credential-source", "", "credential issuer for a remote Supervisor endpoint: fleet")
 	envName := flags.String("env", strings.TrimSpace(os.Getenv("AR_IMMS_ENV")), "deployment environment name for Fleet policy matching")
+	artifactBaseURL := flags.String("artifact-base-url", strings.TrimSpace(os.Getenv("AR_IMMS_ARTIFACT_BASE_URL")), "optional HTTPS mirror base URL for Collector and Supervisor artifacts")
 	var hostTagFlags stringSliceFlag
 	flags.Var(&hostTagFlags, "host-tag", "host tag key=value for Fleet policy matching (repeatable)")
 
@@ -161,6 +162,7 @@ func runInstall(
 		CredentialSource: resolvedCredentialSource,
 		Environment:      strings.TrimSpace(*envName),
 		HostTags:         hostTags,
+		ArtifactBaseURL:  strings.TrimSpace(*artifactBaseURL),
 		HealthEndpoint:   defaultHealthEndpoint,
 	})
 	if err != nil {

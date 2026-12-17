@@ -24,10 +24,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	handler, err := configuration.handler()
+	handler, closeEvictor, err := configuration.handler()
 	if err != nil {
 		return err
 	}
+	defer closeEvictor()
 	server := &http.Server{
 		Addr: configuration.listenAddress, Handler: handler,
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},

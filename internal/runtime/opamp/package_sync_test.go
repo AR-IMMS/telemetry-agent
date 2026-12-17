@@ -160,3 +160,56 @@ func TestPackageSyncerRollsBackOnPostActivateFailure(t *testing.T) {
 		t.Fatalf("rollback failed: got %q want %q", got, original)
 	}
 }
+
+func TestPackageSyncerInvokesPreSwapStopAndPostSwapStartAndRetainsSingleBackup(t *testing.T) {
+	newPayload := []byte("ar-imms-otelcol-v0.4.0")
+	sum := sha256.Sum256(newPayload)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(newPayload)
+	}))
+	defer server.Close()
+
+	tempDir := t.TempDir()
+	targetPath := filepath.Join(tempDir, "bin", "ar-imms-otelcol")
+	if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(targetPath, []byte("v0.3.0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var events []string
+	syncer := PackageSyncer{
+		StagingDir: filepath.Join(tempDir, "staging"),
+		HTTPClient: server.Client(),
+		PreSwapStop: func(context.Context) error {
+			events = append(events, "stop")
+			return nil
+		},
+		PostSwapStart: func(context.Context) error {
+			events = append(events, "start")
+			return nil
+		},
+		PostActivateVerify: func(context.Context, string) error {
+			events = append(events, "verify")
+			return nil
+		},
+	}
+	if _, err := syncer.Sync(context.Background(), PackageSpec{
+		Name:        "ar-imms-otelcol",
+		Version:     "0.4.0",
+		DownloadURL: server.URL + "/ar-imms-otelcol",
+		SHA256:      hex.EncodeToString(sum[:]),
+		TargetPath:  targetPath,
+		Executable:  true,
+	}); err != nil {
+		t.Fatalf("Sync() error = %v", err)
+	}
+	if strings.Join(events, ",") != "stop,start,verify" {
+		t.Fatalf("unexpected lifecycle order: %v", events)
+	}
+	if bak, err := os.ReadFile(targetPath + ".bak"); err != nil || string(bak) != "v0.3.0" {
+		t.Fatalf("expected single .bak retained with old binary, got %q err=%v", bak, err)
+	}
+}

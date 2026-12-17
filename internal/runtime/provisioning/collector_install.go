@@ -21,7 +21,9 @@ func InstallCollectorBinary(
 	if ctx == nil || strings.TrimSpace(installDir) == "" || downloader == nil {
 		return "", fmt.Errorf("Collector install context, directory, and downloader are required")
 	}
-	artifact, err := SelectArtifact(platform)
+	artifact, err := SelectArtifactWithOptions(platform, ArtifactOptions{
+		BaseURL: ArtifactBaseURLFromContext(ctx),
+	})
 	if err != nil {
 		return "", err
 	}

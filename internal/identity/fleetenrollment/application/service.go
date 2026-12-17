@@ -90,15 +90,16 @@ func (s Service) start(ctx context.Context, originRaw, agentID, invitationToken 
 			if existing.Status != domain.AttemptFailed {
 				return domain.Result{}, fmt.Errorf("unknown Fleet enrollment status %q", existing.Status)
 			}
-			return domain.Result{}, ErrAttemptFailed
+			// Previous failed attempt can be superseded by a fresh Start().
+		} else {
+			if existing.Status != domain.AttemptRegistered || existing.Result == nil {
+				return domain.Result{}, ErrAttemptExists
+			}
+			if existing.AgentID != agentID || existing.Origin != origin.String() {
+				return domain.Result{}, fmt.Errorf("fleet re-enrollment must use the existing installation identity and Fleet origin")
+			}
+			previous = &existing
 		}
-		if existing.Status != domain.AttemptRegistered || existing.Result == nil {
-			return domain.Result{}, ErrAttemptExists
-		}
-		if existing.AgentID != agentID || existing.Origin != origin.String() {
-			return domain.Result{}, fmt.Errorf("fleet re-enrollment must use the existing installation identity and Fleet origin")
-		}
-		previous = &existing
 	} else if !errors.Is(err, ErrNoAttempt) {
 		return domain.Result{}, fmt.Errorf("load prior Fleet enrollment attempt: %w", err)
 	} else if reEnroll {
@@ -197,6 +198,8 @@ func (s Service) exchangeOrRecover(ctx context.Context, attempt domain.Attempt) 
 	}
 	response, exchangeErr := s.Client.Exchange(ctx, origin, request)
 	if exchangeErr != nil && !exchangeOutcomeUncertain(exchangeErr) {
+		_ = s.Repository.FailAttempt(attempt.AttemptID, exchangeErr.Error())
+		_ = s.deleteEnrollmentSecrets(attempt)
 		return domain.Result{}, fmt.Errorf("fleet rejected the enrollment exchange: %w", exchangeErr)
 	}
 	if exchangeErr != nil {

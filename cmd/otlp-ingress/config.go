@@ -4,8 +4,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +23,9 @@ type config struct {
 	fleetCertFile  string
 	fleetKeyFile   string
 	gatewayOrigin  string
+	cacheTTL       time.Duration
+	cacheMax       int
+	natsURL        string
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -36,11 +41,28 @@ func loadConfig(getenv func(string) string) (config, error) {
 		fleetCertFile:  strings.TrimSpace(getenv("OTLP_INGRESS_FLEET_CLIENT_CERT_FILE")),
 		fleetKeyFile:   strings.TrimSpace(getenv("OTLP_INGRESS_FLEET_CLIENT_KEY_FILE")),
 		gatewayOrigin:  strings.TrimSpace(getenv("OTLP_INGRESS_GATEWAY_ORIGIN")),
+		cacheTTL:       30 * time.Second,
+		cacheMax:       10000,
+		natsURL:        strings.TrimSpace(getenv("OTLP_INGRESS_NATS_URL")),
 	}
 	for _, value := range []string{c.listenAddress, c.serverCertFile, c.serverKeyFile, c.fleetOrigin, c.fleetCertFile, c.fleetKeyFile, c.gatewayOrigin} {
 		if value == "" {
 			return config{}, fmt.Errorf("required OTLP ingress listener, TLS, Fleet, or Gateway setting is missing")
 		}
+	}
+	if rawTTL := strings.TrimSpace(getenv("OTLP_INGRESS_VERIFY_CACHE_TTL")); rawTTL != "" {
+		parsedTTL, err := time.ParseDuration(rawTTL)
+		if err != nil || parsedTTL < 0 {
+			return config{}, fmt.Errorf("invalid OTLP_INGRESS_VERIFY_CACHE_TTL %q", rawTTL)
+		}
+		c.cacheTTL = parsedTTL
+	}
+	if rawMax := strings.TrimSpace(getenv("OTLP_INGRESS_VERIFY_CACHE_MAX_ENTRIES")); rawMax != "" {
+		parsedMax, err := strconv.Atoi(rawMax)
+		if err != nil || parsedMax <= 0 {
+			return config{}, fmt.Errorf("invalid OTLP_INGRESS_VERIFY_CACHE_MAX_ENTRIES %q", rawMax)
+		}
+		c.cacheMax = parsedMax
 	}
 	return c, nil
 }
@@ -68,14 +90,35 @@ func (c config) fleetHTTPClient() (*http.Client, error) {
 	}}, nil
 }
 
-func (c config) handler() (http.Handler, error) {
+func (c config) handler() (http.Handler, func(), error) {
 	fleetClient, err := c.fleetHTTPClient()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	verifier, err := ingress.NewFleetVerifier(c.fleetOrigin, fleetClient)
+	fleetVerifier, err := ingress.NewFleetVerifier(c.fleetOrigin, fleetClient)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return ingress.NewHandler(verifier, c.gatewayOrigin, &http.Client{Timeout: 4 * time.Second})
+	var verifier ingress.Verifier = fleetVerifier
+	closeEvictor := func() {}
+	if c.cacheTTL > 0 {
+		cached := ingress.NewCachedVerifier(fleetVerifier, ingress.CacheOptions{
+			TTL:        c.cacheTTL,
+			MaxEntries: c.cacheMax,
+		})
+		verifier = cached
+		if c.natsURL != "" {
+			stopEvictor, evictErr := ingress.StartNATSEvictor(c.natsURL, cached, slog.Default())
+			if evictErr != nil {
+				return nil, nil, evictErr
+			}
+			closeEvictor = stopEvictor
+		}
+	}
+	h, err := ingress.NewHandler(verifier, c.gatewayOrigin, &http.Client{Timeout: 4 * time.Second})
+	if err != nil {
+		closeEvictor()
+		return nil, nil, err
+	}
+	return h, closeEvictor, nil
 }

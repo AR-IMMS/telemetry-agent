@@ -28,6 +28,18 @@ func RunCollectorRuntime(
 	healthReporter runtimecontracts.ObservationReporter,
 	storeFactory RuntimeStoreFactory,
 ) error {
+	return RunCollectorRuntimeWithGate(ctx, statePath, teardown, healthReporter, storeFactory, nil)
+}
+
+// RunCollectorRuntimeWithGate executes the Collector supervisor lifecycle and coordinates pause/resume during binary upgrades.
+func RunCollectorRuntimeWithGate(
+	ctx context.Context,
+	statePath string,
+	teardown DependencyTeardownFunc,
+	healthReporter runtimecontracts.ObservationReporter,
+	storeFactory RuntimeStoreFactory,
+	gate *SupervisorUpgradeGate,
+) error {
 	statePath = strings.TrimSpace(statePath)
 	if statePath == "" {
 		return fmt.Errorf("Agent state path is required")
@@ -140,6 +152,7 @@ func RunCollectorRuntime(
 			},
 		},
 		fleetEnrollmentStore,
+		gate,
 	)
 	cancelTeardown()
 	<-teardownDone

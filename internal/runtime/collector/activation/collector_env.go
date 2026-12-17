@@ -169,6 +169,22 @@ func LoadCollectorEnv(statePath string) ([]string, []string, error) {
 	return entries, warnings, nil
 }
 
+// LoadCollectorEnvKeys returns ONLY the sorted user variable names from collector.env
+// (never values), or nil if missing/unreadable.
+func LoadCollectorEnvKeys(statePath string) []string {
+	entries, _, err := LoadCollectorEnv(statePath)
+	if err != nil || len(entries) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if k, _, ok := strings.Cut(entry, "="); ok && k != "" {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
 // CollectorEnvFingerprint returns a stable digest of collector.env so the
 // Supervisor watcher can reload cleanly when operator env vars change.
 func CollectorEnvFingerprint(statePath string) string {

@@ -5,6 +5,7 @@ package agentinstallation
 import (
 	"fmt"
 	"os"
+	"path"
 	"strings"
 
 	"github.com/ar-imms/telemetry-agent/internal/identity/host"
@@ -27,5 +28,6 @@ func newDefaultRemover(
 		removeFile:      os.Remove,
 		removeDirectory: os.RemoveAll,
 		removeFromPath:  defaultPathRegistrar().RemoveFromPath,
+		polkitRulePath:  path.Join(polkitRulesDirectory, polkitRuleFileName),
 	}, nil
 }

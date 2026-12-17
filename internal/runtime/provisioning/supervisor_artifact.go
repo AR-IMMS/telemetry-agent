@@ -45,27 +45,49 @@ type supervisorInstallMetadata struct {
 
 // SelectSupervisorArtifact returns the pinned official Supervisor binary for the platform.
 func SelectSupervisorArtifact(platform identity.PlatformInfo) (SupervisorArtifact, error) {
+	return SelectSupervisorArtifactWithBaseURL(platform, "")
+}
+
+// SelectSupervisorArtifactWithBaseURL returns the pinned official Supervisor binary
+// for the platform, optionally rewriting its download URL to an air-gapped mirror.
+func SelectSupervisorArtifactWithBaseURL(platform identity.PlatformInfo, baseURL string) (SupervisorArtifact, error) {
 	if platform.OS == "" {
 		platform.OS = runtime.GOOS
 	}
 	if platform.Architecture == "" {
 		platform.Architecture = runtime.GOARCH
 	}
-	if !strings.EqualFold(strings.TrimSpace(platform.Architecture), "amd64") {
-		return SupervisorArtifact{}, fmt.Errorf("unsupported Supervisor architecture %q", platform.Architecture)
-	}
+	arch := strings.ToLower(strings.TrimSpace(platform.Architecture))
+	baseReleaseURL := "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/cmd%2Fopampsupervisor%2Fv" + supervisorVersion + "/"
 
-	baseURL := "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/cmd%2Fopampsupervisor%2Fv" + supervisorVersion + "/"
+	var artifact SupervisorArtifact
 	switch strings.ToLower(strings.TrimSpace(platform.OS)) {
 	case "windows":
+		if arch != "amd64" {
+			return SupervisorArtifact{}, fmt.Errorf("unsupported Supervisor architecture %q", platform.Architecture)
+		}
 		name := "opampsupervisor_0.165.0_windows_amd64.exe"
-		return SupervisorArtifact{Version: supervisorVersion, OS: "windows", Architecture: "amd64", URL: baseURL + name, BinaryName: name, SHA256: "833785f5a4d4eed0d3156ea929935e8a220d76184ee18ba36960864ad097839a"}, nil
+		artifact = SupervisorArtifact{Version: supervisorVersion, OS: "windows", Architecture: "amd64", URL: baseReleaseURL + name, BinaryName: name, SHA256: "833785f5a4d4eed0d3156ea929935e8a220d76184ee18ba36960864ad097839a"}
 	case "linux":
-		name := "opampsupervisor_0.165.0_linux_amd64"
-		return SupervisorArtifact{Version: supervisorVersion, OS: "linux", Architecture: "amd64", URL: baseURL + name, BinaryName: name, SHA256: "e80ed475476fcf261d7cb7c8204d63530a40bd7ae3551cbbd4095d482ace2f8c"}, nil
+		switch arch {
+		case "amd64":
+			name := "opampsupervisor_0.165.0_linux_amd64"
+			artifact = SupervisorArtifact{Version: supervisorVersion, OS: "linux", Architecture: "amd64", URL: baseReleaseURL + name, BinaryName: name, SHA256: "e80ed475476fcf261d7cb7c8204d63530a40bd7ae3551cbbd4095d482ace2f8c"}
+		case "arm64":
+			name := "opampsupervisor_0.165.0_linux_arm64"
+			artifact = SupervisorArtifact{Version: supervisorVersion, OS: "linux", Architecture: "arm64", URL: baseReleaseURL + name, BinaryName: name, SHA256: "0e9b720ebde765384a256049050e00a15f574188b6b3fa9be928afd9eca94d89"}
+		default:
+			return SupervisorArtifact{}, fmt.Errorf("unsupported Supervisor architecture %q", platform.Architecture)
+		}
 	default:
 		return SupervisorArtifact{}, fmt.Errorf("unsupported Supervisor operating system %q", platform.OS)
 	}
+	rewritten, err := RewriteArtifactURL(artifact.URL, artifact.BinaryName, baseURL)
+	if err != nil {
+		return SupervisorArtifact{}, err
+	}
+	artifact.URL = rewritten
+	return artifact, nil
 }
 
 // InstallSupervisorBinary downloads, verifies, and atomically installs one pinned Supervisor binary.
@@ -125,7 +147,10 @@ func InstallSupervisorBinary(ctx context.Context, installDir string, artifact Su
 }
 
 func validateSupervisorArtifact(artifact SupervisorArtifact) error {
-	if artifact.Version == "" || artifact.OS == "" || artifact.Architecture != "amd64" || artifact.BinaryName == "" || !strings.HasPrefix(artifact.URL, "https://") {
+	if artifact.Version == "" || artifact.OS == "" || (artifact.Architecture != "amd64" && artifact.Architecture != "arm64") || artifact.BinaryName == "" {
+		return fmt.Errorf("Supervisor artifact metadata is incomplete")
+	}
+	if !strings.HasPrefix(artifact.URL, "https://") && !strings.HasPrefix(artifact.URL, "http://127.0.0.1") && !strings.HasPrefix(artifact.URL, "http://localhost") {
 		return fmt.Errorf("Supervisor artifact metadata is incomplete")
 	}
 	digest, err := hex.DecodeString(artifact.SHA256)

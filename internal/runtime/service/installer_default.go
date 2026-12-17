@@ -24,7 +24,7 @@ func NewInstaller(
 			return provisioning.InstallCollectorBinary(ctx, installDir, platform, downloader)
 		},
 		installSupervisor: func(ctx context.Context, installDir string, platform identity.PlatformInfo) (string, error) {
-			artifact, err := provisioning.SelectSupervisorArtifact(platform)
+			artifact, err := provisioning.SelectSupervisorArtifactWithBaseURL(platform, provisioning.ArtifactBaseURLFromContext(ctx))
 			if err != nil {
 				return "", err
 			}

@@ -3,6 +3,7 @@ package agentinstallation
 import (
 	"context"
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ type linuxAgentRemover struct {
 	removeFile      func(string) error
 	removeDirectory func(string) error
 	removeFromPath  func(string) error
+	polkitRulePath  string
 }
 
 // Remove stops the Agent service and deletes only paths recorded as Agent-owned.
@@ -118,6 +120,12 @@ func (r linuxAgentRemover) Remove(
 	for _, path := range files {
 		if err := r.removeFile(path); err != nil {
 			return fmt.Errorf("remove Agent-owned file %q: %w", path, err)
+		}
+	}
+
+	if rulePath := strings.TrimSpace(r.polkitRulePath); rulePath != "" {
+		if err := r.removeFile(rulePath); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove Agent polkit rule %q: %w", rulePath, err)
 		}
 	}
 

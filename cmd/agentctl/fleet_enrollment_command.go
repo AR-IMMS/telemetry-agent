@@ -19,6 +19,7 @@ import (
 	fleethttp "github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/delivery/http"
 	"github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/domain"
 	installationapp "github.com/ar-imms/telemetry-agent/internal/identity/installation/application"
+	agentlifecycle "github.com/ar-imms/telemetry-agent/internal/runtime/collector/activation"
 	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
 	agentservice "github.com/ar-imms/telemetry-agent/internal/runtime/service"
 )
@@ -162,7 +163,9 @@ func readFleetInvitationToken(prompt io.Writer) (string, error) {
 	if token := strings.TrimSpace(os.Getenv("AR_IMMS_FLEET_INVITATION_TOKEN")); token != "" {
 		return token, nil
 	}
-	_ = prompt
+	if tui.IsInteractiveTTY(prompt) {
+		fmt.Fprint(prompt, "Invitation token: ")
+	}
 	reader := bufio.NewReader(os.Stdin)
 	line, err := reader.ReadString('\n')
 	if err != nil && err != io.EOF {
@@ -212,4 +215,59 @@ func provisionFleetSupervisor(statePath, endpoint, fleetCAFile string) error {
 		return fmt.Errorf("persist Fleet OpAMP endpoint for explicit Supervisor provisioning: %w", err)
 	}
 	return nil
+}
+
+func startFleetOTLPRotationLoop(ctx context.Context, statePath string) {
+	state, err := newAgentStateStore(statePath).Load()
+	if err != nil {
+		return
+	}
+	fleetClient, err := fleethttp.NewClientWithCA(&http.Client{Timeout: fleetEnrollmentRequestTimeout}, strings.TrimSpace(state.Supervisor.ServerCAFile))
+	if err != nil {
+		return
+	}
+	rotClient, ok := fleetClient.(application.OTLPRotationClient)
+	if !ok {
+		return
+	}
+	rotStore, ok := newAgentFleetEnrollmentStore(statePath).(application.OTLPAttemptStore)
+	if !ok {
+		return
+	}
+	credStore := credentialstore.New(statePath)
+	loop := application.OTLPRotationLoop{
+		Repository:  rotStore,
+		Credentials: credStore,
+		Client:      rotClient,
+		OnRotated: func(otlpRef string) error {
+			_, err := credStore.ProvisionOTLPToken(otlpRef)
+			return err
+		},
+	}
+	loop.Run(ctx)
+}
+
+func startFleetUpgradeLoop(ctx context.Context, statePath string, gate *agentlifecycle.SupervisorUpgradeGate) {
+	loop, err := buildFleetUpgradeLoop(statePath, "", false)
+	if err != nil {
+		return
+	}
+	state, _ := newAgentStateStore(statePath).Load()
+	healthEndpoint := strings.TrimSpace(state.Collector.HealthEndpoint)
+	if gate != nil {
+		loop.PreSwapStop = func(stopCtx context.Context) error {
+			gate.SetActivating(false)
+			return gate.Pause(stopCtx)
+		}
+		loop.PostSwapStart = func(context.Context) error {
+			gate.SetActivating(true)
+			gate.Resume()
+			return nil
+		}
+		loop.PostActivateVerify = func(vCtx context.Context, path string) error {
+			defer gate.SetActivating(false)
+			return agentservice.VerifyActivatedCollector(vCtx, path, healthEndpoint, loop.HTTPClient, gate.ActivationErrors())
+		}
+	}
+	loop.Run(ctx)
 }

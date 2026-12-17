@@ -35,3 +35,7 @@ func newAgentRuntimeStoreFactory() agentlifecycle.RuntimeStoreFactory {
 func runAgentCollectorRuntime(ctx context.Context, path string, teardown agentlifecycle.DependencyTeardownFunc) error {
 	return agentlifecycle.RunCollectorRuntime(ctx, path, teardown, nil, newAgentRuntimeStoreFactory())
 }
+
+func runAgentCollectorRuntimeWithGate(ctx context.Context, path string, teardown agentlifecycle.DependencyTeardownFunc, gate *agentlifecycle.SupervisorUpgradeGate) error {
+	return agentlifecycle.RunCollectorRuntimeWithGate(ctx, path, teardown, nil, newAgentRuntimeStoreFactory(), gate)
+}

@@ -15,6 +15,7 @@ import (
 	collectordomain "github.com/ar-imms/telemetry-agent/internal/runtime/collector/domain"
 	dependencydomain "github.com/ar-imms/telemetry-agent/internal/runtime/dependencies/domain"
 	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
+	"github.com/ar-imms/telemetry-agent/internal/runtime/provisioning"
 )
 
 // Options contains the caller-provided inputs for one packaged Agent
@@ -34,6 +35,7 @@ type Options struct {
 	CredentialSource opampdomain.CredentialSource
 	Environment      string
 	HostTags         map[string]string
+	ArtifactBaseURL  string
 }
 
 type stateStore interface {
@@ -159,11 +161,12 @@ func (i Installer) Install(ctx context.Context, options Options) (Layout, error)
 		return Layout{}, fmt.Errorf("remote OpAMP endpoint requires an explicit credential source")
 	}
 
-	collectorBinaryPath, err := i.installCollector(ctx, layout.CollectorInstallDirectory, options.Platform)
+	installCtx := provisioning.WithArtifactBaseURL(ctx, options.ArtifactBaseURL)
+	collectorBinaryPath, err := i.installCollector(installCtx, layout.CollectorInstallDirectory, options.Platform)
 	if err != nil {
 		return Layout{}, fmt.Errorf("install Collector binary: %w", err)
 	}
-	supervisorBinaryPath, err := i.installSupervisor(ctx, layout.SupervisorInstallDirectory, options.Platform)
+	supervisorBinaryPath, err := i.installSupervisor(installCtx, layout.SupervisorInstallDirectory, options.Platform)
 	if err != nil {
 		return Layout{}, fmt.Errorf("install OpAMP Supervisor: %w", err)
 	}

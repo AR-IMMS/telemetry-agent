@@ -7,12 +7,19 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
     steps:
       - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v3
+        if: matrix.arch == 'arm64'
+      - uses: docker/setup-buildx-action@v3
       - name: Build and smoke-test exact archive
-        run: docker build --platform linux/amd64 --target artifact --output type=local,dest=collector-dist packaging/collector
+        run: docker build --platform linux/${{ matrix.arch }} --build-arg TARGETARCH=${{ matrix.arch }} --target artifact --output type=local,dest=collector-dist packaging/collector
       - uses: actions/upload-artifact@v7
         with:
-          name: ar-imms-otelcol-linux-amd64
+          name: ar-imms-otelcol-linux-${{ matrix.arch }}
           path: collector-dist/*
           if-no-files-found: error

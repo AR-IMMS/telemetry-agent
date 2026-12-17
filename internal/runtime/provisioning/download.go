@@ -6,9 +6,69 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
+	"os"
 	"strings"
 )
+
+const artifactBaseURLEnvKey = "AR_IMMS_ARTIFACT_BASE_URL"
+
+type artifactBaseURLContextKey struct{}
+
+// WithArtifactBaseURL attaches an optional air-gapped mirror base URL to ctx.
+func WithArtifactBaseURL(ctx context.Context, baseURL string) context.Context {
+	trimmed := strings.TrimSpace(baseURL)
+	if trimmed == "" || ctx == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, artifactBaseURLContextKey{}, trimmed)
+}
+
+// ArtifactBaseURLFromContext returns any context-bound artifact mirror base URL,
+// falling back to AR_IMMS_ARTIFACT_BASE_URL.
+func ArtifactBaseURLFromContext(ctx context.Context) string {
+	if ctx != nil {
+		if v, ok := ctx.Value(artifactBaseURLContextKey{}).(string); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return strings.TrimSpace(os.Getenv(artifactBaseURLEnvKey))
+}
+
+// RewriteArtifactURL replaces the release origin with mirrorBaseURL while keeping
+// fileName and validating HTTPS (or loopback HTTP for tests).
+func RewriteArtifactURL(defaultURL, fileName, mirrorBaseURL string) (string, error) {
+	trimmed := strings.TrimSpace(mirrorBaseURL)
+	if trimmed == "" {
+		return defaultURL, nil
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || !isAllowedArtifactURL(parsed) || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", fmt.Errorf("invalid artifact base URL %q: must use https (or loopback http) without query/fragment", mirrorBaseURL)
+	}
+	return strings.TrimRight(trimmed, "/") + "/" + strings.TrimLeft(fileName, "/"), nil
+}
+
+func isAllowedArtifactURL(parsed *url.URL) bool {
+	if parsed == nil || parsed.Hostname() == "" || parsed.User != nil {
+		return false
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme == "https" {
+		return true
+	}
+	if scheme == "http" {
+		host := strings.ToLower(parsed.Hostname())
+		if host == "localhost" {
+			return true
+		}
+		ip := net.ParseIP(host)
+		return ip != nil && ip.IsLoopback()
+	}
+	return false
+}
 
 // Download retrieves a Collector artifact into dst using the caller's context.
 func (HTTPDownloader) Download(

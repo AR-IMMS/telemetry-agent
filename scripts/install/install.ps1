@@ -13,11 +13,14 @@ function Install-ArImmsAgent {
         [string]$FleetUrl,
 
         [string]$OpampUrl = "",
+        [string]$GatewayEndpoint = "",
         [string]$FleetCaFile = "",
+        [string]$IngressCaFile = "",
         [string]$Env = $env:AR_IMMS_ENV,
         [string[]]$HostTag = @(),
         [string]$Version = $(if ($env:AR_IMMS_AGENT_VERSION) { $env:AR_IMMS_AGENT_VERSION } else { "v0.2.0" }),
-        [string]$BaseUrl = $(if ($env:AR_IMMS_RELEASE_BASE_URL) { $env:AR_IMMS_RELEASE_BASE_URL } else { "https://github.com/ar-imms/telemetry-agent/releases/download" })
+        [string]$BaseUrl = $(if ($env:AR_IMMS_RELEASE_BASE_URL) { $env:AR_IMMS_RELEASE_BASE_URL } else { "https://github.com/ar-imms/telemetry-agent/releases/download" }),
+        [string]$ArtifactBaseUrl = $env:AR_IMMS_ARTIFACT_BASE_URL
     )
 
     $ErrorActionPreference = "Stop"
@@ -61,7 +64,7 @@ function Install-ArImmsAgent {
         $extractDir = Join-Path $tempDir "extract"
         Expand-Archive -LiteralPath $archivePath -DestinationPath $extractDir -Force
 
-        $installDir = Join-Path $env:ProgramFiles "AR-IMMS"
+        $installDir = Join-Path $env:ProgramFiles "AR-IMMS\Telemetry Agent"
         New-Item -ItemType Directory -Path $installDir -Force | Out-Null
         $agentBin = Join-Path $installDir "agentctl.exe"
         Copy-Item -LiteralPath (Join-Path $extractDir "agentctl.exe") -Destination $agentBin -Force
@@ -84,14 +87,20 @@ function Install-ArImmsAgent {
 
         Write-Host "Installing and starting Windows Service..."
         $installArgs = @("install", "--opamp-credential-source", "fleet")
+        if (-not [string]::IsNullOrWhiteSpace($GatewayEndpoint)) {
+            $installArgs += @("--gateway-endpoint", $GatewayEndpoint)
+        }
         if (-not [string]::IsNullOrWhiteSpace($OpampUrl)) {
             $installArgs += @("--opamp-server-url", $OpampUrl)
         }
-        if (-not [string]::IsNullOrWhiteSpace($FleetCaFile)) {
-            $installArgs += @("--otlp-ca-file", $FleetCaFile)
+        if (-not [string]::IsNullOrWhiteSpace($IngressCaFile)) {
+            $installArgs += @("--otlp-ca-file", $IngressCaFile)
         }
         if (-not [string]::IsNullOrWhiteSpace($Env)) {
             $installArgs += @("--env", $Env)
+        }
+        if (-not [string]::IsNullOrWhiteSpace($ArtifactBaseUrl)) {
+            $installArgs += @("--artifact-base-url", $ArtifactBaseUrl)
         }
         foreach ($tag in $HostTag) {
             if (-not [string]::IsNullOrWhiteSpace($tag)) {

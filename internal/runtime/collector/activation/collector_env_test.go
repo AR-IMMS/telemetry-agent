@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	credentialstore "github.com/ar-imms/telemetry-agent/internal/identity/credentials"
+	opampsupervisorconfig "github.com/ar-imms/telemetry-agent/internal/runtime/opamp"
+	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
 )
 
 func TestParseAndFormatCollectorEnv(t *testing.T) {
@@ -133,5 +135,36 @@ func TestBuildSupervisorEnvironmentLoadsCollectorEnvAndProtectsReservedVars(t *t
 	})
 	if err == nil || errors.Is(err, os.ErrNotExist) || strings.Contains(err.Error(), "host-pw-456") {
 		t.Fatalf("expected fail-closed error without leaking secret, got %v", err)
+	}
+}
+
+func TestBuildSupervisorAgentAttributes_ReportsEnvKeysOnlyNeverValues(t *testing.T) {
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "agent-state.json")
+	store := credentialstore.New(statePath)
+	path, err := store.WriteCollectorEnvBytes([]byte("DB_PASSWORD=super-secret-value\nAPI_KEY=tok-999\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, checkErr := LoadCollectorEnv(statePath); checkErr != nil {
+		if runtime.GOOS == "windows" {
+			if out, icaclsErr := exec.Command("icacls", path).CombinedOutput(); icaclsErr == nil && strings.Contains(string(out), "CodexSandboxUsers:(I)") {
+				t.Skip("Windows sandbox prevents stripping inherited sandbox ACEs in temp directory")
+			}
+		}
+		t.Fatalf("LoadCollectorEnv() error = %v", checkErr)
+	}
+
+	attrs := buildSupervisorAgentAttributes(statePath, opampdomain.SupervisorContext{
+		Environment: "prod",
+	})
+	gotKeys := attrs[opampsupervisorconfig.AgentEnvKeysAttribute]
+	if gotKeys != "API_KEY,DB_PASSWORD" {
+		t.Fatalf("arimms.env_keys = %q, want %q", gotKeys, "API_KEY,DB_PASSWORD")
+	}
+	for k, v := range attrs {
+		if strings.Contains(v, "super-secret-value") || strings.Contains(v, "tok-999") {
+			t.Fatalf("attribute %q leaked secret value %q", k, v)
+		}
 	}
 }

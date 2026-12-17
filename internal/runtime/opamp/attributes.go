@@ -1,19 +1,29 @@
 package opampsupervisorconfig
 
 import (
+	"slices"
 	"strings"
 )
 
 const (
-	maxAttributes      = 64
-	maxAttrKeyLength   = 128
-	maxAttrValueLength = 256
+	maxAttributes        = 64
+	maxAttrKeyLength     = 128
+	maxAttrValueLength   = 256
+	maxEnvKeysAttrLength = 4096
+
+	// AgentEnvKeysAttribute carries sorted, comma-separated collector.env variable names (never values).
+	AgentEnvKeysAttribute = "arimms.env_keys"
 )
 
 // BuildAgentAttributes constructs normalized OpAMP non_identifying_attributes
 // matching fleet-manager's normalizeReport & Policy.Matches contract.
 func BuildAgentAttributes(osName, arch, hostname, env string, hostTags map[string]string) map[string]string {
-	attrs := make(map[string]string, len(hostTags)+7)
+	return BuildAgentAttributesWithEnvKeys(osName, arch, hostname, env, hostTags, nil)
+}
+
+// BuildAgentAttributesWithEnvKeys builds normalized OpAMP attributes including configured env variable names (never values).
+func BuildAgentAttributesWithEnvKeys(osName, arch, hostname, env string, hostTags map[string]string, envKeys []string) map[string]string {
+	attrs := make(map[string]string, len(hostTags)+8)
 	if v := strings.ToLower(strings.TrimSpace(osName)); v != "" {
 		attrs["os.type"] = v
 	}
@@ -36,7 +46,52 @@ func BuildAgentAttributes(osName, arch, hostname, env string, hostTags map[strin
 		attrs[key] = val
 	}
 
+	if encodedKeys := encodeEnvKeys(envKeys); encodedKeys != "" {
+		attrs[AgentEnvKeysAttribute] = encodedKeys
+	}
+
 	return attrs
+}
+
+func encodeEnvKeys(rawKeys []string) string {
+	if len(rawKeys) == 0 {
+		return ""
+	}
+	seen := make(map[string]struct{}, len(rawKeys))
+	cleaned := make([]string, 0, len(rawKeys))
+	for _, raw := range rawKeys {
+		k := strings.TrimSpace(raw)
+		if k == "" || k == "OTEL_GATEWAY_ENDPOINT" || strings.HasPrefix(k, "AR_IMMS_") {
+			continue
+		}
+		if strings.ContainsAny(k, "=\r\n\x00, \t") {
+			continue
+		}
+		if _, dup := seen[k]; dup {
+			continue
+		}
+		seen[k] = struct{}{}
+		cleaned = append(cleaned, k)
+	}
+	if len(cleaned) == 0 {
+		return ""
+	}
+	slices.Sort(cleaned)
+	var b strings.Builder
+	for _, k := range cleaned {
+		addLen := len(k)
+		if b.Len() > 0 {
+			addLen++
+		}
+		if b.Len()+addLen > maxEnvKeysAttrLength {
+			break
+		}
+		if b.Len() > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(k)
+	}
+	return b.String()
 }
 
 func normalizeHostTagKey(raw string) string {

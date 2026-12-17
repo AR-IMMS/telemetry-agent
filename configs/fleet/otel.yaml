@@ -9,8 +9,8 @@ extensions:
 exporters:
   otlphttp/gateway:
     endpoint: 'https://${env:OTEL_GATEWAY_ENDPOINT}'
-    encoding: json
-    compression: none
+    encoding: proto
+    compression: gzip
     auth:
       authenticator: bearertokenauth/otlp
     tls:
