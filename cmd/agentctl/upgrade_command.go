@@ -86,17 +86,21 @@ func buildFleetUpgradeLoop(statePath, targetPath string, dryRun bool) (agentinst
 	if !ok {
 		return agentinstallation.UpgradeLoop{}, fmt.Errorf("fleet client does not support desired-package checks")
 	}
+	statusReporter, _ := fleetClient.(agentinstallation.PackageStatusReporter)
 	attemptRepo, ok := newAgentFleetEnrollmentStore(statePath).(application.OTLPAttemptStore)
 	if !ok {
 		return agentinstallation.UpgradeLoop{}, fmt.Errorf("enrollment store does not implement attempt reader")
 	}
+	allowInsecure := strings.EqualFold(strings.TrimSpace(os.Getenv("AR_IMMS_ALLOW_INSECURE_ARTIFACT_HTTP")), "true")
 	return agentinstallation.UpgradeLoop{
 		Repository:         attemptRepo,
 		StateStore:         store,
 		Credentials:        credentialstore.New(statePath),
 		Client:             pkgClient,
+		StatusReporter:     statusReporter,
 		StagingDir:         filepath.Join(filepath.Dir(statePath), "upgrade-staging"),
 		TargetPathOverride: targetPath,
 		DryRun:             dryRun,
+		AllowInsecureHTTP:  allowInsecure,
 	}, nil
 }

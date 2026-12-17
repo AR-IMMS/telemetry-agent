@@ -56,6 +56,9 @@ type PackageSyncer struct {
 	StagingDir         string
 	HTTPClient         *http.Client
 	MaxPackageBytes    int64
+	AllowInsecureHTTP  bool
+	PreSwapStop        func(context.Context) error
+	PostSwapStart      func(context.Context) error
 	PostActivateVerify func(context.Context, string) error
 }
 
@@ -64,7 +67,7 @@ func (s PackageSyncer) Sync(ctx context.Context, spec PackageSpec) (PackageSyncR
 	if ctx == nil {
 		return PackageSyncResult{}, fmt.Errorf("context is required")
 	}
-	expectedDigest, normalizedHex, err := validatePackageSpec(spec)
+	expectedDigest, normalizedHex, err := validatePackageSpec(spec, s.AllowInsecureHTTP)
 	if err != nil {
 		return PackageSyncResult{}, err
 	}
@@ -113,32 +116,53 @@ func (s PackageSyncer) Sync(ctx context.Context, spec PackageSpec) (PackageSyncR
 		return PackageSyncResult{}, fmt.Errorf("set staged package permissions: %w", err)
 	}
 
-	backupPath, hadExisting, err := backupExistingTarget(targetPath)
-	if err != nil {
-		return PackageSyncResult{}, err
-	}
-
-	if err := activateStagedFile(stagePath, targetPath, mode); err != nil {
-		_ = restoreBackup(targetPath, backupPath, hadExisting)
-		return PackageSyncResult{Name: spec.Name, Version: spec.Version, SHA256: normalizedHex, TargetPath: targetPath, RolledBack: true}, err
-	}
-	cleanupStage = false
-
-	if s.PostActivateVerify != nil {
-		if verifyErr := s.PostActivateVerify(ctx, targetPath); verifyErr != nil {
-			rbErr := restoreBackup(targetPath, backupPath, hadExisting)
-			if rbErr != nil {
-				return PackageSyncResult{Name: spec.Name, Version: spec.Version, SHA256: normalizedHex, TargetPath: targetPath, RolledBack: false},
-					fmt.Errorf("%w: %v (rollback failed: %v)", ErrPackageActivationFailed, verifyErr, rbErr)
-			}
-			return PackageSyncResult{Name: spec.Name, Version: spec.Version, SHA256: normalizedHex, TargetPath: targetPath, RolledBack: true},
-				fmt.Errorf("%w: %v", ErrPackageActivationFailed, verifyErr)
+	if s.PreSwapStop != nil {
+		if stopErr := s.PreSwapStop(ctx); stopErr != nil {
+			return PackageSyncResult{}, fmt.Errorf("stop runtime before package swap: %w", stopErr)
 		}
 	}
 
-	if backupPath != "" {
-		_ = os.Remove(backupPath)
+	backupPath, hadExisting, err := moveExistingTargetToBackup(targetPath)
+	if err != nil {
+		if s.PostSwapStart != nil {
+			_ = s.PostSwapStart(ctx)
+		}
+		return PackageSyncResult{}, err
 	}
+
+	rollbackAndRestart := func(cause error) (PackageSyncResult, error) {
+		if s.PreSwapStop != nil {
+			_ = s.PreSwapStop(ctx)
+		}
+		rbErr := restoreBackup(targetPath, backupPath, hadExisting)
+		if s.PostSwapStart != nil {
+			_ = s.PostSwapStart(ctx)
+		}
+		if rbErr != nil {
+			return PackageSyncResult{Name: spec.Name, Version: spec.Version, SHA256: normalizedHex, TargetPath: targetPath, RolledBack: false},
+				fmt.Errorf("%w: %v (rollback failed: %v)", ErrPackageActivationFailed, cause, rbErr)
+		}
+		return PackageSyncResult{Name: spec.Name, Version: spec.Version, SHA256: normalizedHex, TargetPath: targetPath, RolledBack: true},
+			fmt.Errorf("%w: %v", ErrPackageActivationFailed, cause)
+	}
+
+	if err := activateStagedFile(stagePath, targetPath, mode); err != nil {
+		return rollbackAndRestart(err)
+	}
+	cleanupStage = false
+
+	if s.PostSwapStart != nil {
+		if startErr := s.PostSwapStart(ctx); startErr != nil {
+			return rollbackAndRestart(startErr)
+		}
+	}
+
+	if s.PostActivateVerify != nil {
+		if verifyErr := s.PostActivateVerify(ctx, targetPath); verifyErr != nil {
+			return rollbackAndRestart(verifyErr)
+		}
+	}
+
 	return PackageSyncResult{
 		Name:       spec.Name,
 		Version:    spec.Version,
@@ -181,7 +205,7 @@ func (s PackageSyncer) downloadAndHash(ctx context.Context, downloadURL string, 
 	return hasher.Sum(nil), nil
 }
 
-func validatePackageSpec(spec PackageSpec) ([]byte, string, error) {
+func validatePackageSpec(spec PackageSpec, allowInsecureHTTP bool) ([]byte, string, error) {
 	if !packageNamePattern.MatchString(strings.TrimSpace(spec.Name)) {
 		return nil, "", fmt.Errorf("%w: invalid package name", ErrInvalidPackageSpec)
 	}
@@ -198,7 +222,7 @@ func validatePackageSpec(spec PackageSpec) ([]byte, string, error) {
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	if scheme != "https" {
-		if scheme != "http" || !isLoopbackHost(parsed.Hostname()) {
+		if scheme != "http" || (!allowInsecureHTTP && !isLoopbackHost(parsed.Hostname())) {
 			return nil, "", fmt.Errorf("%w: download url must use https (or loopback http)", ErrInvalidPackageSpec)
 		}
 	}
@@ -227,32 +251,17 @@ func sanitizeFilenameToken(raw string) string {
 	}, strings.TrimSpace(raw))
 }
 
-func backupExistingTarget(targetPath string) (string, bool, error) {
-	info, err := os.Stat(targetPath)
-	if err != nil {
+func moveExistingTargetToBackup(targetPath string) (string, bool, error) {
+	if _, err := os.Stat(targetPath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", false, nil
 		}
 		return "", false, fmt.Errorf("stat existing target: %w", err)
 	}
-	backupPath := fmt.Sprintf("%s.bak.%d", targetPath, time.Now().UTC().UnixNano())
-	src, err := os.Open(targetPath)
-	if err != nil {
-		return "", false, fmt.Errorf("open existing target for backup: %w", err)
-	}
-	defer src.Close()
-	dst, err := os.OpenFile(backupPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
-	if err != nil {
-		return "", false, fmt.Errorf("create backup file: %w", err)
-	}
-	if _, err := io.Copy(dst, src); err != nil {
-		_ = dst.Close()
-		_ = os.Remove(backupPath)
-		return "", false, fmt.Errorf("copy existing target to backup: %w", err)
-	}
-	if err := dst.Close(); err != nil {
-		_ = os.Remove(backupPath)
-		return "", false, fmt.Errorf("close backup file: %w", err)
+	backupPath := targetPath + ".bak"
+	_ = os.Remove(backupPath)
+	if err := os.Rename(targetPath, backupPath); err != nil {
+		return "", false, fmt.Errorf("move existing target to backup: %w", err)
 	}
 	return backupPath, true, nil
 }

@@ -192,13 +192,15 @@ func TestClientGetDesiredPackageHandlesNoContentAndOK(t *testing.T) {
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(statusCode)
-		if statusCode == http.StatusOK {
+	if statusCode == http.StatusOK {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"schema_version": 1,
-				"package_name":   "agentctl",
-				"version":        "0.2.1",
-				"download_url":   "https://mirror.internal/agentctl",
+				"operation_id":   "00000000-0000-4000-8000-000000000555",
+				"package_name":   "ar-imms-otelcol",
+				"version":        "0.4.0",
+				"download_url":   "https://mirror.internal/ar-imms-otelcol",
 				"sha256":         strings.Repeat("c", 64),
+				"size_bytes":     1024,
 			})
 		}
 	}))
@@ -213,8 +215,38 @@ func TestClientGetDesiredPackageHandlesNoContentAndOK(t *testing.T) {
 	}
 	statusCode = http.StatusOK
 	got, err = pkgClient.GetDesiredPackage(context.Background(), origin, "opamp-secret-token", "linux", "arm64")
-	if err != nil || !got.HasUpdate || got.Version != "0.2.1" || got.PackageName != "agentctl" {
+	if err != nil || !got.HasUpdate || got.Version != "0.4.0" || got.PackageName != "ar-imms-otelcol" || got.OperationID == "" || got.SizeBytes != 1024 {
 		t.Fatalf("200 expected update, got %+v err=%v", got, err)
+	}
+}
+
+func TestClientReportPackageStatusPostsAuthenticatedJSON(t *testing.T) {
+	var gotBody domain.PackageStatusReport
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/agents/self/package-status" || r.Method != http.MethodPost {
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer opamp-secret-token" {
+			t.Fatalf("missing bearer token: %q", r.Header.Get("Authorization"))
+		}
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Fatal(err)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	origin, _ := domain.ParseOrigin(server.URL)
+	reporter := NewClient(server.Client()).(interface {
+		ReportPackageStatus(context.Context, domain.Origin, string, domain.PackageStatusReport) error
+	})
+	err := reporter.ReportPackageStatus(context.Background(), origin, "opamp-secret-token", domain.PackageStatusReport{
+		OperationID: "00000000-0000-4000-8000-000000000555",
+		PackageName: "ar-imms-otelcol",
+		Status:      "INSTALL_FAILED",
+		RolledBack:  true,
+	})
+	if err != nil || gotBody.Status != "INSTALL_FAILED" || !gotBody.RolledBack {
+		t.Fatalf("unexpected ReportPackageStatus result: err=%v body=%+v", err, gotBody)
 	}
 }
 

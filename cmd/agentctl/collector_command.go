@@ -10,6 +10,7 @@ import (
 
 	agenthealth "github.com/ar-imms/telemetry-agent/internal/health"
 	"github.com/ar-imms/telemetry-agent/internal/identity/host"
+	agentlifecycle "github.com/ar-imms/telemetry-agent/internal/runtime/collector/activation"
 	"github.com/ar-imms/telemetry-agent/internal/runtime/dependencies"
 	dependencydomain "github.com/ar-imms/telemetry-agent/internal/runtime/dependencies/domain"
 	agentservice "github.com/ar-imms/telemetry-agent/internal/runtime/service"
@@ -99,20 +100,28 @@ func runCollectorRuntime(
 		teardown = defaultDependencyTeardown
 	}
 
+	upgradeGate := agentlifecycle.NewSupervisorUpgradeGate()
 	runRuntimeWithHealth := deps.runCollectorRuntimeWithHealth
 	if runRuntimeWithHealth == nil {
 		runRuntime := deps.runCollectorRuntime
 		if runRuntime == nil {
-			runRuntime = runAgentCollectorRuntime
-		}
-
-		runRuntimeWithHealth = func(
-			ctx context.Context,
-			statePath string,
-			teardown dependencyTeardownFunc,
-			_ agenthealth.ObservationReporter,
-		) error {
-			return runRuntime(ctx, statePath, teardown)
+			runRuntimeWithHealth = func(
+				ctx context.Context,
+				statePath string,
+				teardown dependencyTeardownFunc,
+				_ agenthealth.ObservationReporter,
+			) error {
+				return runAgentCollectorRuntimeWithGate(ctx, statePath, teardown, upgradeGate)
+			}
+		} else {
+			runRuntimeWithHealth = func(
+				ctx context.Context,
+				statePath string,
+				teardown dependencyTeardownFunc,
+				_ agenthealth.ObservationReporter,
+			) error {
+				return runRuntime(ctx, statePath, teardown)
+			}
 		}
 	}
 
@@ -187,7 +196,7 @@ func runCollectorRuntime(
 	upgradeDone := make(chan struct{})
 	go func() {
 		defer close(upgradeDone)
-		startFleetUpgradeLoop(runContext, statePath)
+		startFleetUpgradeLoop(runContext, statePath, upgradeGate)
 	}()
 
 	runtimeErr := runRuntimeWithHealth(

@@ -233,6 +233,36 @@ func (c httpClient) GetDesiredPackage(ctx context.Context, origin domain.Origin,
 	return out, nil
 }
 
+// ReportPackageStatus submits a Mode B binary upgrade progress update to Fleet Manager.
+func (c httpClient) ReportPackageStatus(ctx context.Context, origin domain.Origin, opampToken string, report domain.PackageStatusReport) error {
+	if _, err := domain.ParseOrigin(origin.String()); err != nil {
+		return err
+	}
+	if strings.TrimSpace(opampToken) == "" {
+		return fmt.Errorf("OpAMP bearer token is required")
+	}
+	body, err := json.Marshal(report)
+	if err != nil {
+		return fmt.Errorf("encode package status request")
+	}
+	request, err := nethttp.NewRequestWithContext(ctx, nethttp.MethodPost, origin.String()+"/v1/agents/self/package-status", bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("create package status request")
+	}
+	request.Header.Set("Authorization", "Bearer "+opampToken)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json, application/problem+json")
+	response, err := c.client.Do(request)
+	if err != nil {
+		return fmt.Errorf("send package status request: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode == nethttp.StatusNoContent || response.StatusCode == nethttp.StatusOK {
+		return nil
+	}
+	return decodeProblem(response)
+}
+
 func (c httpClient) post(ctx context.Context, origin domain.Origin, path string, value any, successCodes []int) (domain.EnrollmentResponse, error) {
 	var result domain.EnrollmentResponse
 	body, err := json.Marshal(value)

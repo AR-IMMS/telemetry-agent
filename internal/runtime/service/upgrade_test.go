@@ -86,11 +86,15 @@ func TestUpgradeLoopAppliesVerifiesAndSkipsDuplicateVersion(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	target := filepath.Join(dir, "agentctl")
+	target := filepath.Join(dir, "ar-imms-otelcol")
 	if err := os.WriteFile(target, oldBytes, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
+	var statuses []string
+	reporter := stubStatusReporter{onReport: func(r domain.PackageStatusReport) {
+		statuses = append(statuses, r.Status)
+	}}
 	attempt, creds := registeredTestAttempt()
 	loop := UpgradeLoop{
 		Repository:         stubUpgradeAttemptStore{attempt: attempt},
@@ -98,11 +102,14 @@ func TestUpgradeLoopAppliesVerifiesAndSkipsDuplicateVersion(t *testing.T) {
 		HTTPClient:         srv.Client(),
 		StagingDir:         filepath.Join(dir, "staging"),
 		TargetPathOverride: target,
+		StatusReporter:     reporter,
+		PostActivateVerify: func(context.Context, string) error { return nil },
 		Client: stubDesiredPkgClient{pkg: domain.DesiredPackage{
 			SchemaVersion: 1,
-			PackageName:   "agentctl",
+			OperationID:   "00000000-0000-4000-8000-000000000777",
+			PackageName:   "ar-imms-otelcol",
 			Version:       "0.2.1",
-			DownloadURL:   srv.URL + "/agentctl",
+			DownloadURL:   srv.URL + "/ar-imms-otelcol",
 			SHA256:        wantHex,
 			HasUpdate:     true,
 		}},
@@ -111,6 +118,9 @@ func TestUpgradeLoopAppliesVerifiesAndSkipsDuplicateVersion(t *testing.T) {
 	outcome, err := loop.CheckAndApply(context.Background())
 	if err != nil || !outcome.Available || !outcome.Applied || outcome.RolledBack {
 		t.Fatalf("expected successful upgrade, got %+v err=%v", outcome, err)
+	}
+	if len(statuses) != 3 || statuses[0] != "DOWNLOADING" || statuses[1] != "INSTALLING" || statuses[2] != "INSTALLED" {
+		t.Fatalf("unexpected reported statuses: %v", statuses)
 	}
 	got, err := os.ReadFile(target)
 	if err != nil || string(got) != string(newBytes) {
@@ -137,12 +147,30 @@ func TestUpgradeLoopRejectsChecksumMismatchAndRollsBackOnVerifyFailure(t *testin
 	defer srv.Close()
 
 	dir := t.TempDir()
-	target := filepath.Join(dir, "agentctl")
+	target := filepath.Join(dir, "ar-imms-otelcol")
 	if err := os.WriteFile(target, oldBytes, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
 	attempt, creds := registeredTestAttempt()
+
+	// 0. Unsupported package name (agentctl self-upgrade) is ignored safely in Phase 1.
+	unsupportedLoop := UpgradeLoop{
+		Repository:         stubUpgradeAttemptStore{attempt: attempt},
+		Credentials:        creds,
+		TargetPathOverride: target,
+		Client: stubDesiredPkgClient{pkg: domain.DesiredPackage{
+			SchemaVersion: 1,
+			PackageName:   "agentctl",
+			Version:       "0.2.2",
+			DownloadURL:   srv.URL + "/agentctl",
+			SHA256:        payloadHex,
+			HasUpdate:     true,
+		}},
+	}
+	if out, err := unsupportedLoop.CheckAndApply(context.Background()); err != nil || out.Applied {
+		t.Fatalf("expected unsupported package to skip safely, got %+v err=%v", out, err)
+	}
 
 	// 1. Checksum mismatch keeps original binary untouched.
 	mismatchLoop := UpgradeLoop{
@@ -153,9 +181,9 @@ func TestUpgradeLoopRejectsChecksumMismatchAndRollsBackOnVerifyFailure(t *testin
 		TargetPathOverride: target,
 		Client: stubDesiredPkgClient{pkg: domain.DesiredPackage{
 			SchemaVersion: 1,
-			PackageName:   "agentctl",
+			PackageName:   "ar-imms-otelcol",
 			Version:       "0.2.2",
-			DownloadURL:   srv.URL + "/agentctl",
+			DownloadURL:   srv.URL + "/ar-imms-otelcol",
 			SHA256:        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 			HasUpdate:     true,
 		}},
@@ -167,21 +195,26 @@ func TestUpgradeLoopRejectsChecksumMismatchAndRollsBackOnVerifyFailure(t *testin
 		t.Fatalf("checksum mismatch altered target binary: %q", got)
 	}
 
-	// 2. Post-activation verification error triggers automatic rollback.
+	// 2. Post-activation verification error triggers automatic rollback and status report.
+	var failedReport domain.PackageStatusReport
 	rollbackLoop := UpgradeLoop{
 		Repository:         stubUpgradeAttemptStore{attempt: attempt},
 		Credentials:        creds,
 		HTTPClient:         srv.Client(),
 		StagingDir:         filepath.Join(dir, "staging"),
 		TargetPathOverride: target,
+		StatusReporter: stubStatusReporter{onReport: func(r domain.PackageStatusReport) {
+			failedReport = r
+		}},
 		PostActivateVerify: func(context.Context, string) error {
 			return errors.New("health check failed")
 		},
 		Client: stubDesiredPkgClient{pkg: domain.DesiredPackage{
 			SchemaVersion: 1,
-			PackageName:   "agentctl",
+			OperationID:   "00000000-0000-4000-8000-000000000888",
+			PackageName:   "ar-imms-otelcol",
 			Version:       "0.2.2",
-			DownloadURL:   srv.URL + "/agentctl",
+			DownloadURL:   srv.URL + "/ar-imms-otelcol",
 			SHA256:        payloadHex,
 			HasUpdate:     true,
 		}},
@@ -193,4 +226,18 @@ func TestUpgradeLoopRejectsChecksumMismatchAndRollsBackOnVerifyFailure(t *testin
 	if got, _ := os.ReadFile(target); string(got) != string(oldBytes) {
 		t.Fatalf("rollback failed to restore original binary: %q", got)
 	}
+	if failedReport.Status != "INSTALL_FAILED" || !failedReport.RolledBack {
+		t.Fatalf("expected INSTALL_FAILED with rolled_back=true, got %+v", failedReport)
+	}
+}
+
+type stubStatusReporter struct {
+	onReport func(domain.PackageStatusReport)
+}
+
+func (s stubStatusReporter) ReportPackageStatus(_ context.Context, _ domain.Origin, _ string, report domain.PackageStatusReport) error {
+	if s.onReport != nil {
+		s.onReport(report)
+	}
+	return nil
 }

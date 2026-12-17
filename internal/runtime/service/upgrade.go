@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -15,15 +16,23 @@ import (
 	"github.com/ar-imms/telemetry-agent/internal/agentstate"
 	"github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/application"
 	"github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/domain"
-	identity "github.com/ar-imms/telemetry-agent/internal/identity/host"
 	opampsupervisorconfig "github.com/ar-imms/telemetry-agent/internal/runtime/opamp"
 )
 
-const defaultUpgradeCheckInterval = 15 * time.Minute
+const (
+	defaultUpgradeCheckInterval = 30 * time.Second
+	defaultHealthCheckTimeout   = 30 * time.Second
+	collectorPackageName        = "ar-imms-otelcol"
+)
 
 // DesiredPackageClient queries Fleet Manager for a target binary upgrade descriptor.
 type DesiredPackageClient interface {
 	GetDesiredPackage(ctx context.Context, origin domain.Origin, opampToken, osName, arch string) (domain.DesiredPackage, error)
+}
+
+// PackageStatusReporter reports Mode B binary upgrade progress back to Fleet Manager.
+type PackageStatusReporter interface {
+	ReportPackageStatus(ctx context.Context, origin domain.Origin, opampToken string, report domain.PackageStatusReport) error
 }
 
 // UpgradeOutcome reports the result of checking and optionally applying a binary upgrade.
@@ -42,6 +51,7 @@ type UpgradeLoop struct {
 	StateStore         stateStore
 	Credentials        application.CredentialStore
 	Client             DesiredPackageClient
+	StatusReporter     PackageStatusReporter
 	HTTPClient         *http.Client
 	StagingDir         string
 	TargetPathOverride string
@@ -50,13 +60,23 @@ type UpgradeLoop struct {
 	OS                 string
 	Arch               string
 	DryRun             bool
+	AllowInsecureHTTP  bool
+	PreSwapStop        func(context.Context) error
+	PostSwapStart      func(context.Context) error
 	PostActivateVerify func(context.Context, string) error
 	Logger             *slog.Logger
 }
 
-// Run checks for binary upgrades on startup and periodically until ctx ends.
+// Run checks for binary upgrades periodically until ctx ends.
 func (l UpgradeLoop) Run(ctx context.Context) {
 	interval := l.CheckInterval
+	if interval <= 0 {
+		if raw := strings.TrimSpace(os.Getenv("AR_IMMS_UPGRADE_POLL_INTERVAL")); raw != "" {
+			if parsed, err := time.ParseDuration(raw); err == nil && parsed > 0 {
+				interval = parsed
+			}
+		}
+	}
 	if interval <= 0 {
 		interval = defaultUpgradeCheckInterval
 	}
@@ -122,7 +142,22 @@ func (l UpgradeLoop) CheckAndApply(ctx context.Context) (UpgradeOutcome, error) 
 		return UpgradeOutcome{}, err
 	}
 
-	targetPath, err := l.resolveTargetPath(desired.PackageName)
+	if desired.PackageName != collectorPackageName {
+		if l.Logger != nil {
+			l.Logger.Warn("ignoring unsupported upgrade package (Phase 1 supports ar-imms-otelcol only)", "package", desired.PackageName)
+		}
+		if desired.OperationID != "" {
+			l.reportStatus(ctx, origin, opampToken, domain.PackageStatusReport{
+				OperationID:  desired.OperationID,
+				PackageName:  desired.PackageName,
+				Status:       "INSTALL_FAILED",
+				ErrorMessage: fmt.Sprintf("unsupported upgrade package %q (only %s is supported)", desired.PackageName, collectorPackageName),
+			})
+		}
+		return UpgradeOutcome{}, nil
+	}
+
+	targetPath, loadedState, err := l.resolveTargetPath(desired.PackageName)
 	if err != nil {
 		return UpgradeOutcome{}, err
 	}
@@ -136,10 +171,28 @@ func (l UpgradeLoop) CheckAndApply(ctx context.Context) (UpgradeOutcome, error) 
 		return outcome, nil
 	}
 
+	l.reportStatus(ctx, origin, opampToken, domain.PackageStatusReport{
+		OperationID: desired.OperationID,
+		PackageName: desired.PackageName,
+		Status:      "DOWNLOADING",
+	})
 	syncer := opampsupervisorconfig.PackageSyncer{
 		StagingDir:         l.StagingDir,
 		HTTPClient:         l.HTTPClient,
-		PostActivateVerify: l.postVerifyFunc(),
+		AllowInsecureHTTP:  l.AllowInsecureHTTP,
+		PreSwapStop: func(stopCtx context.Context) error {
+			l.reportStatus(stopCtx, origin, opampToken, domain.PackageStatusReport{
+				OperationID: desired.OperationID,
+				PackageName: desired.PackageName,
+				Status:      "INSTALLING",
+			})
+			if l.PreSwapStop != nil {
+				return l.PreSwapStop(stopCtx)
+			}
+			return nil
+		},
+		PostSwapStart:      l.PostSwapStart,
+		PostActivateVerify: l.postVerifyFunc(loadedState.Collector.HealthEndpoint),
 	}
 	result, syncErr := syncer.Sync(ctx, opampsupervisorconfig.PackageSpec{
 		Name:        desired.PackageName,
@@ -151,44 +204,51 @@ func (l UpgradeLoop) CheckAndApply(ctx context.Context) (UpgradeOutcome, error) 
 	})
 	outcome.RolledBack = result.RolledBack
 	if syncErr != nil {
+		l.reportStatus(ctx, origin, opampToken, domain.PackageStatusReport{
+			OperationID:  desired.OperationID,
+			PackageName:  desired.PackageName,
+			Status:       "INSTALL_FAILED",
+			ErrorMessage: syncErr.Error(),
+			RolledBack:   result.RolledBack,
+		})
 		return outcome, syncErr
 	}
 	_ = writeInstalledVersionMarker(targetPath, desired.Version)
+	l.reportStatus(ctx, origin, opampToken, domain.PackageStatusReport{
+		OperationID:     desired.OperationID,
+		PackageName:     desired.PackageName,
+		Status:          "INSTALLED",
+		AgentHasVersion: desired.Version,
+		AgentHasHash:    desired.SHA256,
+	})
 	outcome.Applied = true
 	return outcome, nil
 }
 
-func (l UpgradeLoop) resolveTargetPath(packageName string) (string, error) {
-	if override := strings.TrimSpace(l.TargetPathOverride); override != "" {
-		return override, nil
+func (l UpgradeLoop) reportStatus(ctx context.Context, origin domain.Origin, opampToken string, report domain.PackageStatusReport) {
+	if l.StatusReporter == nil || strings.TrimSpace(report.OperationID) == "" {
+		return
 	}
+	_ = l.StatusReporter.ReportPackageStatus(ctx, origin, opampToken, report)
+}
+
+func (l UpgradeLoop) resolveTargetPath(packageName string) (string, agentstate.State, error) {
 	var loaded agentstate.State
 	if l.StateStore != nil {
 		if st, err := l.StateStore.Load(); err == nil {
 			loaded = st
 		}
 	}
-	switch strings.TrimSpace(packageName) {
-	case "agentctl":
-		if loaded.Installation != nil && strings.TrimSpace(loaded.Installation.BinaryPath) != "" {
-			return loaded.Installation.BinaryPath, nil
-		}
-		if exe, err := os.Executable(); err == nil && strings.TrimSpace(exe) != "" {
-			return exe, nil
-		}
-		layout, err := DefaultLayout(identity.PlatformInfo{OS: runtime.GOOS, Architecture: runtime.GOARCH})
-		if err != nil {
-			return "", err
-		}
-		return layout.AgentBinaryPath, nil
-	case "ar-imms-otelcol":
-		if path := strings.TrimSpace(loaded.Collector.BinaryPath); path != "" {
-			return path, nil
-		}
-		return "", fmt.Errorf("cannot resolve target path for package %q before Collector installation", packageName)
-	default:
-		return "", fmt.Errorf("unsupported upgrade package %q", packageName)
+	if override := strings.TrimSpace(l.TargetPathOverride); override != "" {
+		return override, loaded, nil
 	}
+	if strings.TrimSpace(packageName) != collectorPackageName {
+		return "", loaded, fmt.Errorf("unsupported upgrade package %q", packageName)
+	}
+	if path := strings.TrimSpace(loaded.Collector.BinaryPath); path != "" {
+		return path, loaded, nil
+	}
+	return "", loaded, fmt.Errorf("cannot resolve target path for package %q before Collector installation", packageName)
 }
 
 func (l UpgradeLoop) isVersionActive(targetPath, desiredVersion string) bool {
@@ -208,19 +268,61 @@ func (l UpgradeLoop) isVersionActive(targetPath, desiredVersion string) bool {
 	return false
 }
 
-func (l UpgradeLoop) postVerifyFunc() func(context.Context, string) error {
+func (l UpgradeLoop) postVerifyFunc(healthEndpoint string) func(context.Context, string) error {
 	if l.PostActivateVerify != nil {
 		return l.PostActivateVerify
 	}
-	return func(_ context.Context, path string) error {
-		info, err := os.Stat(path)
-		if err != nil {
-			return err
+	return func(ctx context.Context, path string) error {
+		ep := ""
+		if l.PostSwapStart != nil {
+			ep = healthEndpoint
 		}
-		if info.Size() == 0 {
-			return fmt.Errorf("upgraded binary %s is empty", path)
-		}
+		return VerifyActivatedCollector(ctx, path, ep, l.HTTPClient, nil)
+	}
+}
+
+// VerifyActivatedCollector validates binary executability (--version), catches early Supervisor exits,
+// and waits for the Collector health endpoint to return HTTP 2xx within defaultHealthCheckTimeout.
+func VerifyActivatedCollector(ctx context.Context, binaryPath, healthEndpoint string, client *http.Client, crashCh <-chan error) error {
+	info, err := os.Stat(binaryPath)
+	if err != nil {
+		return err
+	}
+	if info.Size() == 0 {
+		return fmt.Errorf("upgraded binary %s is empty", binaryPath)
+	}
+	verCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(verCtx, binaryPath, "--version").CombinedOutput(); err != nil {
+		return fmt.Errorf("collector binary --version smoke test failed: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	if strings.TrimSpace(healthEndpoint) == "" {
 		return nil
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 2 * time.Second}
+	}
+	probeCtx, probeCancel := context.WithTimeout(ctx, defaultHealthCheckTimeout)
+	defer probeCancel()
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		req, reqErr := http.NewRequestWithContext(probeCtx, http.MethodGet, healthEndpoint, nil)
+		if reqErr == nil {
+			if resp, doErr := client.Do(req); doErr == nil {
+				_ = resp.Body.Close()
+				if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+					return nil
+				}
+			}
+		}
+		select {
+		case crashErr := <-crashCh:
+			return fmt.Errorf("collector crashed during upgrade verification: %w", crashErr)
+		case <-probeCtx.Done():
+			return fmt.Errorf("collector health check %s timed out: %w", healthEndpoint, probeCtx.Err())
+		case <-ticker.C:
+		}
 	}
 }
 

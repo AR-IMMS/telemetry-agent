@@ -37,24 +37,41 @@ type SupervisorCollectorOptions struct {
 const managedSupervisorStartupTimeout = 30 * time.Second
 const managedCredentialPollInterval = 5 * time.Second
 
-var errSupervisorCredentialChanged = errors.New("Supervisor credential changed")
+var (
+	errSupervisorCredentialChanged = errors.New("Supervisor credential changed")
+	errSupervisorPausedForUpgrade  = errors.New("Supervisor paused for binary upgrade")
+)
 
 // runManagedSupervisor starts the sole Collector owner for one activated
 // configuration snapshot and binds readiness to that exact snapshot.
-func runManagedSupervisor(ctx context.Context, statePath string, managed opampdomain.SupervisorContext, collector SupervisorCollectorOptions, fleetRepository fleetenrollment.AttemptRepository) error {
+func runManagedSupervisor(ctx context.Context, statePath string, managed opampdomain.SupervisorContext, collector SupervisorCollectorOptions, fleetRepository fleetenrollment.AttemptRepository, gates ...*SupervisorUpgradeGate) error {
+	var gate *SupervisorUpgradeGate
+	if len(gates) > 0 {
+		gate = gates[0]
+	}
 	for {
+		if err := gate.waitWhilePaused(ctx); err != nil {
+			return err
+		}
 		credentialReference, err := currentSupervisorCredentialReference(fleetRepository, managed)
 		if err != nil {
 			return err
 		}
-		err = runManagedSupervisorOnce(ctx, statePath, credentialReference, managed, collector, fleetRepository)
-		if !errors.Is(err, errSupervisorCredentialChanged) {
-			return err
+		err = runManagedSupervisorOnce(ctx, statePath, credentialReference, managed, collector, fleetRepository, gate)
+		if errors.Is(err, errSupervisorCredentialChanged) || errors.Is(err, errSupervisorPausedForUpgrade) {
+			continue
 		}
+		if gate.reportActivationError(err) {
+			if waitErr := gate.waitWhilePaused(ctx); waitErr != nil {
+				return waitErr
+			}
+			continue
+		}
+		return err
 	}
 }
 
-func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReference string, managed opampdomain.SupervisorContext, collector SupervisorCollectorOptions, fleetRepository fleetenrollment.AttemptRepository) error {
+func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReference string, managed opampdomain.SupervisorContext, collector SupervisorCollectorOptions, fleetRepository fleetenrollment.AttemptRepository, gate *SupervisorUpgradeGate) error {
 	if !managed.Enabled || strings.TrimSpace(managed.BinaryPath) == "" || strings.TrimSpace(managed.OpAMPServerURL) == "" || strings.TrimSpace(managed.StateDirectory) == "" {
 		return fmt.Errorf("enabled OpAMP Supervisor runtime context is incomplete")
 	}
@@ -164,6 +181,10 @@ func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReferenc
 			return fmt.Errorf("restart Supervisor after credential replacement: %w", err)
 		}
 		return errSupervisorCredentialChanged
+	case <-gate.pauseChannel():
+		cancel()
+		_ = <-processDone
+		return errSupervisorPausedForUpgrade
 	case <-ctx.Done():
 		cancel()
 		if err := <-processDone; err != nil && !errors.Is(err, context.Canceled) {
@@ -184,6 +205,10 @@ func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReferenc
 			return fmt.Errorf("restart Supervisor after credential replacement: %w", err)
 		}
 		return errSupervisorCredentialChanged
+	case <-gate.pauseChannel():
+		cancel()
+		_ = <-processDone
+		return errSupervisorPausedForUpgrade
 	case <-ctx.Done():
 		cancel()
 		if err := <-processDone; err != nil && !errors.Is(err, context.Canceled) {

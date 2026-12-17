@@ -137,11 +137,24 @@ func (r EnrollmentResponse) Validate(expectedAgentID string) error {
 // DesiredPackage describes a fleet-advertised binary update for one OS/arch target.
 type DesiredPackage struct {
 	SchemaVersion int    `json:"schema_version"`
+	OperationID   string `json:"operation_id,omitempty"`
 	PackageName   string `json:"package_name"`
 	Version       string `json:"version"`
 	DownloadURL   string `json:"download_url"`
 	SHA256        string `json:"sha256"`
+	SizeBytes     int64  `json:"size_bytes,omitempty"`
 	HasUpdate     bool   `json:"-"`
+}
+
+// PackageStatusReport notifies Fleet Manager of Mode B binary upgrade execution phases.
+type PackageStatusReport struct {
+	OperationID     string `json:"operation_id"`
+	PackageName     string `json:"package_name"`
+	Status          string `json:"status"`
+	AgentHasVersion string `json:"agent_has_version,omitempty"`
+	AgentHasHash    string `json:"agent_has_hash,omitempty"`
+	ErrorMessage    string `json:"error_message,omitempty"`
+	RolledBack      bool   `json:"rolled_back,omitempty"`
 }
 
 func isLoopback(host string) bool {

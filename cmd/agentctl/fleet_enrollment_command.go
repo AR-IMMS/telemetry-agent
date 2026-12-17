@@ -19,6 +19,7 @@ import (
 	fleethttp "github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/delivery/http"
 	"github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/domain"
 	installationapp "github.com/ar-imms/telemetry-agent/internal/identity/installation/application"
+	agentlifecycle "github.com/ar-imms/telemetry-agent/internal/runtime/collector/activation"
 	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
 	agentservice "github.com/ar-imms/telemetry-agent/internal/runtime/service"
 )
@@ -246,10 +247,27 @@ func startFleetOTLPRotationLoop(ctx context.Context, statePath string) {
 	loop.Run(ctx)
 }
 
-func startFleetUpgradeLoop(ctx context.Context, statePath string) {
+func startFleetUpgradeLoop(ctx context.Context, statePath string, gate *agentlifecycle.SupervisorUpgradeGate) {
 	loop, err := buildFleetUpgradeLoop(statePath, "", false)
 	if err != nil {
 		return
+	}
+	state, _ := newAgentStateStore(statePath).Load()
+	healthEndpoint := strings.TrimSpace(state.Collector.HealthEndpoint)
+	if gate != nil {
+		loop.PreSwapStop = func(stopCtx context.Context) error {
+			gate.SetActivating(false)
+			return gate.Pause(stopCtx)
+		}
+		loop.PostSwapStart = func(context.Context) error {
+			gate.SetActivating(true)
+			gate.Resume()
+			return nil
+		}
+		loop.PostActivateVerify = func(vCtx context.Context, path string) error {
+			defer gate.SetActivating(false)
+			return agentservice.VerifyActivatedCollector(vCtx, path, healthEndpoint, loop.HTTPClient, gate.ActivationErrors())
+		}
 	}
 	loop.Run(ctx)
 }
