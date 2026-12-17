@@ -290,6 +290,42 @@ func (r *Repository) CurrentOTLPCredentialReference() (string, error) {
 	return "", nil
 }
 
+// UpdateOTLPCredential records rotated OTLP credential metadata for an active enrollment.
+func (r *Repository) UpdateOTLPCredential(attemptID, credentialID, scope string, expiresAt *time.Time) error {
+	if strings.TrimSpace(attemptID) == "" || strings.TrimSpace(credentialID) == "" || strings.TrimSpace(scope) == "" {
+		return fmt.Errorf("attempt ID, OTLP credential ID, and scope are required")
+	}
+	unlock, err := r.lockWrites()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	db, err := r.openDB()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin OTLP credential update: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	attempt, err := loadAttemptByID(tx, attemptID)
+	if err != nil {
+		return err
+	}
+	if attempt.Status != domain.AttemptRegistered || attempt.Result == nil {
+		return fmt.Errorf("cannot update OTLP credential for attempt in status %q", attempt.Status)
+	}
+	attempt.Result.OTLPCredentialID = credentialID
+	attempt.Result.OTLPCredentialScope = scope
+	attempt.Result.OTLPCredentialExpiresAt = expiresAt
+	if err := saveAttempt(tx, attempt); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func validateAttempt(attempt domain.Attempt) error {
 	if _, err := domain.ParseOrigin(attempt.Origin); err != nil {
 		return err

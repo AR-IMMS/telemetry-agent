@@ -178,6 +178,12 @@ func runCollectorRuntime(
 		close(opsDone)
 	}
 
+	rotDone := make(chan struct{})
+	go func() {
+		defer close(rotDone)
+		startFleetOTLPRotationLoop(runContext, statePath)
+	}()
+
 	runtimeErr := runRuntimeWithHealth(
 		runContext,
 		statePath,
@@ -188,6 +194,7 @@ func runCollectorRuntime(
 	cancelRun()
 	statusErr := <-statusDone
 	<-opsDone
+	<-rotDone
 
 	if runtimeErr != nil {
 		return runtimeErr

@@ -145,6 +145,39 @@ func TestClientUsesContractExchangeAndRecoveryRoutesAndNoStore(t *testing.T) {
 	}
 }
 
+func TestClientRotateOTLPSendsBearerAndValidatesNoStore(t *testing.T) {
+	expires := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/credentials/rotate" || r.Method != http.MethodPost {
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer opamp-secret-token" {
+			t.Fatalf("missing OpAMP bearer header: %q", r.Header.Get("Authorization"))
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"schema_version":        1,
+			"credential_id":         "otlp-rotated-1",
+			"credential":            "rotated-otlp-token-01234567890123456789",
+			"credential_scope":      "otlp.write",
+			"credential_expires_at": expires,
+		})
+	}))
+	defer server.Close()
+	origin, _ := domain.ParseOrigin(server.URL)
+	rotClient := NewClient(server.Client()).(interface {
+		RotateOTLP(context.Context, domain.Origin, string, string) (domain.OTLPCredential, error)
+	})
+	got, err := rotClient.RotateOTLP(context.Background(), origin, "22222222-2222-4222-8222-222222222222", "opamp-secret-token")
+	if err != nil {
+		t.Fatalf("RotateOTLP() error = %v", err)
+	}
+	if got.ID != "otlp-rotated-1" || got.Scope != "otlp.write" || got.ExpiresAt == nil || !got.ExpiresAt.Equal(expires) {
+		t.Fatalf("unexpected rotated credential: %+v", got)
+	}
+}
+
 func TestClientRejectsCredentialResponseWithoutNoStore(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)

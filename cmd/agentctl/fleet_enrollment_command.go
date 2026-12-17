@@ -162,7 +162,9 @@ func readFleetInvitationToken(prompt io.Writer) (string, error) {
 	if token := strings.TrimSpace(os.Getenv("AR_IMMS_FLEET_INVITATION_TOKEN")); token != "" {
 		return token, nil
 	}
-	_ = prompt
+	if tui.IsInteractiveTTY(prompt) {
+		fmt.Fprint(prompt, "Invitation token: ")
+	}
 	reader := bufio.NewReader(os.Stdin)
 	line, err := reader.ReadString('\n')
 	if err != nil && err != io.EOF {
@@ -212,4 +214,34 @@ func provisionFleetSupervisor(statePath, endpoint, fleetCAFile string) error {
 		return fmt.Errorf("persist Fleet OpAMP endpoint for explicit Supervisor provisioning: %w", err)
 	}
 	return nil
+}
+
+func startFleetOTLPRotationLoop(ctx context.Context, statePath string) {
+	state, err := newAgentStateStore(statePath).Load()
+	if err != nil {
+		return
+	}
+	fleetClient, err := fleethttp.NewClientWithCA(&http.Client{Timeout: fleetEnrollmentRequestTimeout}, strings.TrimSpace(state.Supervisor.ServerCAFile))
+	if err != nil {
+		return
+	}
+	rotClient, ok := fleetClient.(application.OTLPRotationClient)
+	if !ok {
+		return
+	}
+	rotStore, ok := newAgentFleetEnrollmentStore(statePath).(application.OTLPAttemptStore)
+	if !ok {
+		return
+	}
+	credStore := credentialstore.New(statePath)
+	loop := application.OTLPRotationLoop{
+		Repository:  rotStore,
+		Credentials: credStore,
+		Client:      rotClient,
+		OnRotated: func(otlpRef string) error {
+			_, err := credStore.ProvisionOTLPToken(otlpRef)
+			return err
+		},
+	}
+	loop.Run(ctx)
 }

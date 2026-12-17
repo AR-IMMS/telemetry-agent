@@ -124,6 +124,62 @@ func (c httpClient) Recover(ctx context.Context, origin domain.Origin, request d
 	return c.post(ctx, origin, "/v1/enrollment/recoveries", request, []int{nethttp.StatusOK})
 }
 
+// RotateOTLP exchanges the agent's active OpAMP token for a replacement OTLP bearer.
+func (c httpClient) RotateOTLP(ctx context.Context, origin domain.Origin, agentID, opampToken string) (domain.OTLPCredential, error) {
+	var out domain.OTLPCredential
+	if _, err := domain.ParseOrigin(origin.String()); err != nil {
+		return out, err
+	}
+	if strings.TrimSpace(agentID) == "" || strings.TrimSpace(opampToken) == "" {
+		return out, fmt.Errorf("agent ID and OpAMP bearer token are required")
+	}
+	body, err := json.Marshal(struct {
+		AgentID string `json:"agent_id"`
+	}{AgentID: agentID})
+	if err != nil {
+		return out, fmt.Errorf("encode OTLP rotation request")
+	}
+	request, err := nethttp.NewRequestWithContext(ctx, nethttp.MethodPost, origin.String()+"/v1/credentials/rotate", bytes.NewReader(body))
+	if err != nil {
+		return out, fmt.Errorf("create OTLP rotation request")
+	}
+	request.Header.Set("Authorization", "Bearer "+opampToken)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json, application/problem+json")
+	response, err := c.client.Do(request)
+	if err != nil {
+		return out, fmt.Errorf("send OTLP rotation request: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != nethttp.StatusOK {
+		return out, decodeProblem(response)
+	}
+	if !hasNoStore(response.Header.Get("Cache-Control")) {
+		return out, fmt.Errorf("fleet credential response must include Cache-Control: no-store")
+	}
+	var payload struct {
+		SchemaVersion int        `json:"schema_version"`
+		ID            string     `json:"credential_id"`
+		Token         string     `json:"credential"`
+		Scope         string     `json:"credential_scope"`
+		ExpiresAt     *time.Time `json:"credential_expires_at"`
+	}
+	decoder := json.NewDecoder(io.LimitReader(response.Body, maxResponseBytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&payload); err != nil || payload.SchemaVersion != 1 {
+		return out, fmt.Errorf("decode OTLP rotation response")
+	}
+	if strings.TrimSpace(payload.ID) == "" || strings.TrimSpace(payload.Token) == "" || payload.Scope != "otlp.write" || payload.ExpiresAt == nil {
+		return out, fmt.Errorf("fleet OTLP rotation response is invalid")
+	}
+	return domain.OTLPCredential{
+		ID:        payload.ID,
+		Token:     payload.Token,
+		Scope:     payload.Scope,
+		ExpiresAt: payload.ExpiresAt,
+	}, nil
+}
+
 func (c httpClient) post(ctx context.Context, origin domain.Origin, path string, value any, successCodes []int) (domain.EnrollmentResponse, error) {
 	var result domain.EnrollmentResponse
 	body, err := json.Marshal(value)
