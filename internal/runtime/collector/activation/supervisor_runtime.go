@@ -81,7 +81,7 @@ func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReferenc
 			return fmt.Errorf("materialize minimal Collector configs for Fleet Supervisor: %w", minErr)
 		}
 	}
-	attrs := buildSupervisorAgentAttributes(managed)
+	attrs := buildSupervisorAgentAttributes(statePath, managed)
 	configBytes, err := opampsupervisorconfig.Render(opampsupervisorconfig.Config{
 		ServerEndpoint: managed.OpAMPServerURL,
 		ServerCAFile:   managed.ServerCAFile,
@@ -327,7 +327,7 @@ func prepareCollectorStorageDir(statePath string) (string, error) {
 	return storageDir, nil
 }
 
-func buildSupervisorAgentAttributes(managed opampdomain.SupervisorContext) map[string]string {
+func buildSupervisorAgentAttributes(statePath string, managed opampdomain.SupervisorContext) map[string]string {
 	osName := runtime.GOOS
 	arch := runtime.GOARCH
 	hostname, _ := os.Hostname()
@@ -339,5 +339,6 @@ func buildSupervisorAgentAttributes(managed opampdomain.SupervisorContext) map[s
 			hostname = info.Hostname
 		}
 	}
-	return opampsupervisorconfig.BuildAgentAttributes(osName, arch, hostname, managed.Environment, managed.HostTags)
+	envKeys := LoadCollectorEnvKeys(statePath)
+	return opampsupervisorconfig.BuildAgentAttributesWithEnvKeys(osName, arch, hostname, managed.Environment, managed.HostTags, envKeys)
 }

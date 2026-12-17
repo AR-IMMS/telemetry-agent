@@ -179,7 +179,11 @@ func validate(config Config) error {
 	for k, v := range config.Attributes {
 		tk := strings.TrimSpace(k)
 		tv := strings.TrimSpace(v)
-		if tk == "" || tv == "" || len(tk) > maxAttrKeyLength || len(tv) > maxAttrValueLength ||
+		maxValLen := maxAttrValueLength
+		if tk == AgentEnvKeysAttribute {
+			maxValLen = maxEnvKeysAttrLength
+		}
+		if tk == "" || tv == "" || len(tk) > maxAttrKeyLength || len(tv) > maxValLen ||
 			strings.ContainsAny(tk, "\r\n\x00") || strings.ContainsAny(tv, "\r\n\x00") {
 			return fmt.Errorf("Supervisor agent attribute %q is invalid", k)
 		}

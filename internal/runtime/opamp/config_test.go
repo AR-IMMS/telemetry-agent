@@ -145,6 +145,40 @@ func TestRenderIncludesAgentDescriptionAndMTLS(t *testing.T) {
 	}
 }
 
+func TestBuildAgentAttributesWithEnvKeys_SanitizesAndRendersLongList(t *testing.T) {
+	manyKeys := make([]string, 0, 35)
+	for i := range 30 {
+		manyKeys = append(manyKeys, "CUSTOM_TOKEN_"+string(rune('A'+(i%26)))+string(rune('0'+(i/26))))
+	}
+	manyKeys = append(manyKeys, "REDIS_PASSWORD", "REDIS_PASSWORD", "OTEL_GATEWAY_ENDPOINT", "AR_IMMS_INTERNAL", "API_KEY")
+
+	attrs := BuildAgentAttributesWithEnvKeys("Linux", "amd64", "node-01", "prod", nil, manyKeys)
+	raw := attrs[AgentEnvKeysAttribute]
+	if raw == "" {
+		t.Fatal("expected arimms.env_keys attribute to be populated")
+	}
+	if strings.Contains(raw, "OTEL_GATEWAY_ENDPOINT") || strings.Contains(raw, "AR_IMMS_INTERNAL") {
+		t.Fatalf("reserved keys must not be included in %q", raw)
+	}
+	if strings.Count(raw, "REDIS_PASSWORD") != 1 || !strings.Contains(raw, "API_KEY") {
+		t.Fatalf("expected deduplicated keys, got %q", raw)
+	}
+	if len(raw) <= maxAttrValueLength {
+		t.Fatalf("expected test env_keys string longer than %d bytes to verify relaxed cap, got %d", maxAttrValueLength, len(raw))
+	}
+
+	if _, err := Render(Config{
+		ServerEndpoint: "wss://opamp.example.test/v1/opamp",
+		CollectorPath:  "collector",
+		LocalConfig:    "local.yaml",
+		FallbackConfig: "fallback.yaml",
+		StateDirectory: "state",
+		Attributes:     attrs,
+	}); err != nil {
+		t.Fatalf("Render() with long %s rejected: %v", AgentEnvKeysAttribute, err)
+	}
+}
+
 func TestRenderRejectsPartialMTLSAndInvalidAttributes(t *testing.T) {
 	base := Config{
 		ServerEndpoint: "wss://opamp.example.test/v1/opamp",
