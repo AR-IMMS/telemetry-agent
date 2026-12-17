@@ -426,3 +426,31 @@ func TestStartRecoversAfterRetryReturnsDefinitiveResponseToAmbiguousFirstAttempt
 		t.Fatalf("exchange/recovery calls=%d/%d, want recovery after uncertain first request", client.exchangeCalls, client.recoverCalls)
 	}
 }
+
+func TestStartMarksAttemptFailedOnDefinitiveRejectionAllowingRetry(t *testing.T) {
+	const agentID = "11111111-1111-4111-8111-111111111111"
+	repository := &memoryAttemptRepository{}
+	credentials := memoryCredentialStore{}
+	client := &fakeFleetClient{
+		exchangeErr: classifiedFleetError{err: errors.New("Fleet returned HTTP 401 (INVITATION_REJECTED)"), uncertain: false},
+		response:    validFleetResponse(agentID),
+	}
+	service := Service{Repository: repository, Credentials: credentials, Client: client}
+
+	if _, err := service.Start(context.Background(), "https://fleet.example.test", agentID, "bad-invite"); err == nil {
+		t.Fatal("expected Start() error on definitive Fleet rejection")
+	}
+	attempt, err := repository.LoadAttempt()
+	if err != nil || attempt.Status != StatusFailed {
+		t.Fatalf("expected StatusFailed after definitive rejection, got status=%q err=%v", attempt.Status, err)
+	}
+	if len(credentials) != 0 {
+		t.Fatalf("expected invitation/recovery secrets cleaned up, got %v", credentials)
+	}
+
+	// Retry with valid invitation succeeds without getting stuck in AttemptPending.
+	client.exchangeErr = nil
+	if _, err := service.Start(context.Background(), "https://fleet.example.test", agentID, "good-invite"); err != nil {
+		t.Fatalf("retry Start() after failed attempt failed: %v", err)
+	}
+}

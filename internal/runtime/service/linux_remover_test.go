@@ -149,3 +149,34 @@ func TestLinuxAgentRemoverRefusesMissingOwnedDataDirectory(
 		t.Fatalf("removal calls = %d, want 0", calls)
 	}
 }
+
+func TestLinuxAgentRemoverRemovesPolkitRuleWhenConfigured(t *testing.T) {
+	var removed []string
+	remover := linuxAgentRemover{
+		removeService:   func(context.Context, string, string) error { return nil },
+		removeFile:      func(p string) error { removed = append(removed, p); return nil },
+		removeDirectory: func(string) error { return nil },
+		polkitRulePath:  "/etc/polkit-1/rules.d/50-ar-imms-agent.rules",
+	}
+	err := remover.Remove(
+		context.Background(),
+		servicedomain.AgentInstallation{
+			Platform:    "linux",
+			ServiceName: "ar-imms-telemetry-agent",
+			Ownership: servicedomain.OwnershipRecord{
+				Resources: []servicedomain.OwnedResource{
+					{Kind: "systemd-service", Identifier: "ar-imms-telemetry-agent"},
+					{Kind: "file", Identifier: "/etc/systemd/system/ar-imms-telemetry-agent.service"},
+					{Kind: "directory", Identifier: "/var/lib/ar-imms/telemetry-agent"},
+				},
+			},
+		},
+		"/var/lib/ar-imms/telemetry-agent/state.db",
+	)
+	if err != nil {
+		t.Fatalf("Remove() error = %v", err)
+	}
+	if len(removed) != 1 || removed[0] != "/etc/polkit-1/rules.d/50-ar-imms-agent.rules" {
+		t.Fatalf("expected polkit rule removed, got %v", removed)
+	}
+}

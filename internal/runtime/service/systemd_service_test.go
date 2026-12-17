@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/ar-imms/telemetry-agent/internal/identity/host"
@@ -139,5 +140,31 @@ func TestSystemdServiceInstallerDoesNotStopMissingUnit(t *testing.T) {
 	}
 	if called {
 		t.Fatal("Stop() invoked systemctl for a missing first-install unit")
+	}
+}
+
+func TestSystemdServiceInstallerWritesPolkitRuleWhenDirectoryExists(t *testing.T) {
+	layout, err := DefaultLayout(identity.PlatformInfo{OS: "linux"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unitDir := t.TempDir()
+	polkitDir := t.TempDir()
+	installer := systemdServiceInstaller{
+		unitDirectory:        unitDir,
+		polkitRulesDirectory: polkitDir,
+		writeFile:            os.WriteFile,
+		run:                  func(context.Context, systemdCommand) error { return nil },
+	}
+	if err := installer.Install(context.Background(), layout); err != nil {
+		t.Fatalf("Install() error = %v", err)
+	}
+	ruleBytes, err := os.ReadFile(path.Join(polkitDir, polkitRuleFileName))
+	if err != nil {
+		t.Fatalf("expected polkit rule written: %v", err)
+	}
+	rule := string(ruleBytes)
+	if !strings.Contains(rule, `ar-imms-node-exporter.service`) || !strings.Contains(rule, `arimms-agent`) {
+		t.Fatalf("unexpected polkit rule contents: %s", rule)
 	}
 }
