@@ -62,6 +62,18 @@ func (r reconciler) Install(
 	}
 
 	if !state.Healthy {
+		if state.TaskEnabled && state.TaskMatches && r.update != nil {
+			if err := r.update(ctx); err != nil {
+				return dependency.InstallResult{}, fmt.Errorf(
+					"recover unhealthy Libre Hardware Monitor task: %w",
+					err,
+				)
+			}
+			return dependency.InstallResult{
+				Name:   "libre-hardware-monitor",
+				Reused: true,
+			}, nil
+		}
 		return dependency.InstallResult{}, fmt.Errorf(
 			"existing Libre Hardware Monitor task is unhealthy; refusing to overwrite it",
 		)

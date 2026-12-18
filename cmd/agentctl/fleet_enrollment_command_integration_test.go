@@ -16,6 +16,7 @@ import (
 	"github.com/ar-imms/telemetry-agent/internal/identity/credentials"
 	fleetdomain "github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/domain"
 	opampdomain "github.com/ar-imms/telemetry-agent/internal/runtime/opamp/domain"
+	servicedomain "github.com/ar-imms/telemetry-agent/internal/runtime/service/domain"
 )
 
 func TestRunEnrollmentFleetProductionPathPersistsAndExplicitlyProvisions(t *testing.T) {
@@ -247,5 +248,38 @@ func TestFleetEnrollmentRecoversCommittedExchangeAfterCommandRestart(t *testing.
 		if strings.Contains(string(database), secret) {
 			t.Fatal("SQLite state contains Fleet secret material after recovery")
 		}
+	}
+}
+
+func TestRestartEnrolledServiceTriggersInstalledServiceRestartAndWarnsOnError(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "state.db")
+	if _, err := newAgentStateStore(statePath).Update(func(state *agentstate.State) error {
+		state.Installation = &servicedomain.AgentInstallation{
+			Platform:    "windows",
+			ServiceName: "ar-imms-telemetry-agent",
+			BinaryPath:  `C:\Program Files\AR-IMMS\Telemetry Agent\agentctl.exe`,
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed installation state: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	var restartedName string
+	restartEnrolledService(context.Background(), statePath, func(_ context.Context, name string) (bool, error) {
+		restartedName = name
+		return true, nil
+	}, &stdout, &stderr)
+	if restartedName != "ar-imms-telemetry-agent" || !strings.Contains(stdout.String(), "Restarted Agent service (ar-imms-telemetry-agent)") || stderr.Len() != 0 {
+		t.Fatalf("unexpected restart result: name=%q stdout=%q stderr=%q", restartedName, stdout.String(), stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	restartEnrolledService(context.Background(), statePath, func(context.Context, string) (bool, error) {
+		return true, io.ErrUnexpectedEOF
+	}, &stdout, &stderr)
+	if !strings.Contains(stderr.String(), "warning: could not restart Agent service") {
+		t.Fatalf("expected non-fatal warning on stderr, got %q", stderr.String())
 	}
 }

@@ -46,6 +46,7 @@ type dependencies struct {
 	runFleetEnrollment            fleetEnrollmentRunFunc
 	readFleetInvitationToken      func(io.Writer) (string, error)
 	provisionFleetSupervisor      fleetSupervisorProvisionFunc
+	restartInstalledService       func(context.Context, string) (bool, error)
 	teardownDependency            dependencyTeardownFunc
 	listenStatus                  statusListenerFunc
 	statusListenAddress           string
@@ -154,6 +155,7 @@ func defaultDependencies() dependencies {
 		runFleetEnrollment:          runAgentFleetEnrollment,
 		readFleetInvitationToken:    readFleetInvitationToken,
 		provisionFleetSupervisor:    provisionFleetSupervisor,
+		restartInstalledService:     agentinstallation.RestartInstalledService,
 		listenStatus:                net.Listen,
 		serveStatus:                 agenthealth.ServeStatus,
 		healthEvidenceSources:       newAgentHealthEvidenceSources,
