@@ -1,4 +1,23 @@
-## [0.1.4a-next] - Unreleased
+## [0.2.2] - 2026-12-18
+
+### Changed
+- `agentctl enroll --provision-supervisor` now automatically restarts the installed OS service (`ar-imms-telemetry-agent`) when present so OpAMP Supervisor connects immediately without requiring a manual `Restart-Service` / `systemctl restart`.
+- Updated [Cloud Monitoring Onboarding Runbook](docs/local/runbooks/cloud-monitoring-onboarding.md) and [README.md](README.md) with Coolify predefined-network gateway routing (`http://otel-gateway:4318`), `windows-host-lhm-otlp`, and `OWNED_BY_MANUAL` / `503` troubleshooting notes.
+
+### Fixed
+- Stripped accidental `http://` / `https://` scheme prefixes when exporting `OTEL_GATEWAY_ENDPOINT` in managed `collector.env` / Supervisor startup (`normalizeOTELGatewayEndpoint`), preventing `https://https://...` export failures.
+- Fixed `agentctl uninstall` / `agentctl uninstall --purge` hanging (`wait for dependency teardowns: context canceled`) when the OS Agent service is already stopped by falling back to direct local dependency teardown and skipping waits when no dependencies are registered.
+- Fixed `agentctl dependency install libre-hardware-monitor` refusing to recover an Agent-owned, enabled Scheduled Task that is currently stopped (`unhealthy` stopped state self-heals via managed update).
+- Added structured `slog` warning/error logs in `otlp-ingress` for credential introspection (`503`/`401`/`403`), malformed payloads (`400`), and upstream gateway failures (`503`) without logging bearer tokens or raw bodies.
+
+## [0.2.1] - 2026-12-12
+
+### Added
+- Improved TUI install/enroll wizards (`Ctrl+V` Windows clipboard paste, required markers, keyboard navigation) and interactive one-click setup ergonomics.
+- Managed logs & traces pipelines with pinned `ar-imms-otelcol 0.2.0` (`file_log`, `resource_detection`, `filter`, `file_storage`, `bearertokenauth/otlp`), isolated `AR_IMMS_COLLECTOR_STORAGE_DIR`, `node_id` + `agent_id` OTLP/HTTP protobuf/gzip ingress attribution, and non-root `otlp-ingress` GHCR releases.
+- Mode B remote collector binary upgrade worker (`UpgradeLoop` + `SupervisorUpgradeGate` atomic `.bak` swap + automatic rollback) for `ar-imms-otelcol`.
+
+## [0.1.4a-next] - Legacy Integration Baseline
 
 This is the release-candidate changelog for the `chore/v0.1.4a-next`
 integration branch. It describes the target contents; this version is not

@@ -19,13 +19,14 @@ Before onboarding any host, ensure the cloud control & observability stacks are 
 2. **Coolify — Backend Resource (`deploy/compose.production.yaml`):**
    - `TAILSCALE_BIND_ADDRESS=<OVH-TAILSCALE-IP>` (exposes `:28081` Fleet, `:28082` OpAMP WSS, `:14319` OTLP Ingress only on Tailscale)
    - `FLEET_OPAMP_ENDPOINT=wss://<OVH-TAILSCALE-HOST>:28082/v1/opamp`
-   - `OTLP_INGRESS_GATEWAY_ORIGIN=http://<OVH-TAILSCALE-IP>:4318`
-   - *(Optional for one-liner bootstrap)* `FLEET_BOOTSTRAP_CORE_ORIGIN=https://<CORE-DOMAIN>`, `FLEET_BOOTSTRAP_PUBLIC_ORIGIN=https://<OVH-TAILSCALE-HOST>:28081`, `FLEET_BOOTSTRAP_OTLP_ENDPOINT=https://<OVH-TAILSCALE-HOST>:14319`
+   - `OTLP_INGRESS_GATEWAY_ORIGIN=http://otel-gateway:4318` (with Coolify `Connect to Predefined Network` enabled on both Backend & Observability resources; or private Tailscale IP if separated)
+   - *(Optional for one-liner bootstrap)* `FLEET_BOOTSTRAP_CORE_ORIGIN=https://<CORE-DOMAIN>`, `FLEET_BOOTSTRAP_PUBLIC_ORIGIN=https://<OVH-TAILSCALE-HOST>:28081`, `FLEET_BOOTSTRAP_OTLP_ENDPOINT=https://<OVH-TAILSCALE-HOST>:14319`, `FLEET_BOOTSTRAP_AGENT_VERSION=v0.2.2`
    - *(Optional for Mode B remote collector updates)* `FLEET_ARTIFACTS_S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com`, `FLEET_ARTIFACTS_S3_REGION=auto`, `FLEET_ARTIFACTS_S3_BUCKET=ar-imms-artifacts`, `FLEET_ARTIFACTS_S3_ACCESS_KEY_ID`, `FLEET_ARTIFACTS_S3_SECRET_ACCESS_KEY`
 3. **Coolify — Observability Resource (`deploy/compose.observability.production.yaml`):**
    - `OTEL_BIND_ADDRESS=<OVH-TAILSCALE-IP>`
    - `TAILSCALE_BIND_ADDRESS=<OVH-TAILSCALE-IP>`
    - `GRAFANA_ADMIN_PASSWORD=<strong-password>`
+   - *(For Grafana alert webhooks)* `CORE_ALERT_WEBHOOK_URL=http://core-backend:8080/api/v1/monitoring/alerts/grafana` and matching `MONITORING_GRAFANA_WEBHOOK_TOKEN` (same value as Backend)
 
 ---
 
@@ -87,7 +88,7 @@ sudo ./agentctl install \
   --env prod \
   --host-tag role=cloud-node
 
-# 2. Enroll with Fleet Manager
+# 2. Enroll with Fleet Manager (automatically restarts the running service to connect Supervisor)
 export AR_IMMS_FLEET_INVITATION_TOKEN="<INVITATION_TOKEN>"
 sudo -E ./agentctl enroll \
   --fleet-origin "https://<OVH-TAILSCALE-HOST>:28081" \
@@ -114,7 +115,7 @@ sudo ./agentctl doctor --json
   --env prod `
   --host-tag role=cloud-node
 
-# 2. Enroll with Fleet Manager
+# 2. Enroll with Fleet Manager (automatically restarts the running service to connect Supervisor)
 $env:AR_IMMS_FLEET_INVITATION_TOKEN = "<INVITATION_TOKEN>"
 .\agentctl.exe enroll `
   --fleet-origin "https://<OVH-TAILSCALE-HOST>:28081" `
@@ -123,6 +124,7 @@ $env:AR_IMMS_FLEET_INVITATION_TOKEN = "<INVITATION_TOKEN>"
 
 # 3. Install Windows OS exporter (optional: libre-hardware-monitor for hardware sensors)
 .\agentctl.exe dependency install windows-exporter
+.\agentctl.exe dependency install libre-hardware-monitor
 
 # 4. Verify health & TLS connectivity
 .\agentctl.exe status
@@ -142,8 +144,8 @@ $env:AR_IMMS_FLEET_INVITATION_TOKEN = "<INVITATION_TOKEN>"
    ```
    Wait ~5s for the Supervisor credential watcher to reload and publish key names under `arimms.env_keys`.
 2. **Confirm `ONLINE` status:** Verify in Web DCIM or `GET https://<CORE-DOMAIN>/api/v1/fleet/agents`.
-3. **Assign Collector pipeline:** Compile a revision in Stack Builder (`POST /composer/compile`) and attach via Policy (`selector: { role: "cloud-node" }`) or Bulk Deployment (`POST /deployments`).
-4. **Verify Grafana:** Open `http://<OVH-TAILSCALE-IP>:13000` over Tailscale and confirm host metrics/logs/traces appear in Prometheus, Loki, and Tempo.
+3. **Assign Collector pipeline:** Compile a starter template in Stack Builder (`host-metrics-otlp` on Linux, or `windows-host-lhm-otlp` on Windows for `host_metrics` + `windows-exporter` + `libre-hardware-monitor` + `resource_detection`) and attach via Policy (`selector: { role: "cloud-node" }`) or Bulk Deployment (`POST /deployments`, include `"force_override": true` if overriding a `MANUAL` agent).
+4. **Verify Grafana:** Open `http://<OVH-TAILSCALE-IP>:13000` over Tailscale and check Dashboard 01 (`Fleet & Host Infrastructure`) or query Prometheus/Loki/Tempo filtered by host/instance attributes.
 
 ---
 
@@ -155,3 +157,5 @@ $env:AR_IMMS_FLEET_INVITATION_TOKEN = "<INVITATION_TOKEN>"
 | `doctor` timeout on `:28082` or `:14319` | Ensure Tailscale is active on host and OVH Coolify has `TAILSCALE_BIND_ADDRESS` set |
 | `AwaitingEnrollment` after interrupted run | Run `agentctl enroll --resume` or `--re-enroll` with a fresh invitation |
 | `MISSING_ENV_VARS` during deployment | Set missing variable on host with `agentctl env set <VAR>` and wait ~5s |
+| Deployment `COMPLETED` with `SKIPPED` (`OWNED_BY_MANUAL`) | Re-run `POST /deployments` with `"force_override": true` or bind a Policy |
+| `otlp-ingress` returns `HTTP 503` | Inspect `otlp-ingress` logs (`credential authority` / `gateway` error) and verify `OTLP_INGRESS_GATEWAY_ORIGIN=http://otel-gateway:4318` |

@@ -405,3 +405,68 @@ func TestRunUninstallRejectsNonPositiveTimeout(t *testing.T) {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
+
+func TestManagedAgentUninstallerTearsDownStoppedServiceWithoutWaiting(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	installation := servicedomain.AgentInstallation{
+		Platform:    "windows",
+		ServiceName: "ar-imms-telemetry-agent",
+		BinaryPath:  `C:\Program Files\AR-IMMS\Telemetry Agent\agentctl.exe`,
+	}
+	store := sqlitefixture.NewStore(statePath)
+	saveTestState(t, store, agentstate.State{
+		Installation: &installation,
+		Dependencies: map[string]dependencydomain.DependencyState{
+			"libre-hardware-monitor": {Enabled: true},
+		},
+	})
+	if _, err := store.Update(func(s *agentstate.State) error {
+		return s.RecordOwnership("libre-hardware-monitor", []servicedomain.OwnedResource{
+			{Kind: "scheduled-task", Identifier: "AR-IMMS-LibreHardwareMonitor"},
+		})
+	}); err != nil {
+		t.Fatalf("RecordOwnership failed: %v", err)
+	}
+
+	teardownCalled := false
+	removed := false
+	uninstaller := managedAgentUninstaller{
+		collectPlatform: func() (identity.PlatformInfo, error) {
+			return identity.PlatformInfo{OS: "windows"}, nil
+		},
+		currentExecutable: func() (string, error) { return `C:\Temp\agentctl.exe`, nil },
+		resolveExecutable: func(path string) (string, error) { return path, nil },
+		isServiceRunning:  func(context.Context, string) (bool, error) { return false, nil },
+		teardownDependency: func(_ context.Context, name string, action dependencydomain.TeardownAction, resources []servicedomain.OwnedResource) error {
+			teardownCalled = true
+			if name != "libre-hardware-monitor" || action != dependencydomain.TeardownActionUninstall || len(resources) != 1 {
+				t.Fatalf("unexpected teardown args: name=%s action=%s resources=%+v", name, action, resources)
+			}
+			return nil
+		},
+		requestUninstalls: func(context.Context, string) error {
+			_, reqErr := store.Update(func(s *agentstate.State) error {
+				_, err := s.RequestUninstalls([]string{"libre-hardware-monitor"})
+				return err
+			})
+			return reqErr
+		},
+		waitForDependencies: func(context.Context, string) (agentstate.State, error) {
+			t.Fatal("waitForDependencies must not be called when service is stopped")
+			return agentstate.State{}, nil
+		},
+		newRemover: func(identity.PlatformInfo) (agentinstallation.Remover, error) {
+			return agentRemovalFunc(func(context.Context, servicedomain.AgentInstallation, string) error {
+				removed = true
+				return nil
+			}), nil
+		},
+	}
+
+	if err := uninstaller.Uninstall(context.Background(), statePath, time.Minute); err != nil {
+		t.Fatalf("Uninstall() error = %v", err)
+	}
+	if !teardownCalled || !removed {
+		t.Fatalf("expected direct teardown and removal, teardown=%v removed=%v", teardownCalled, removed)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -82,6 +83,7 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	token, ok := bearerToken(r.Header.Values("Authorization"))
 	if !ok {
+		slog.Warn("otlp ingress rejected missing or malformed bearer token", "method", r.Method, "path", r.URL.Path, "remote", r.RemoteAddr)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -89,14 +91,17 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	principal, err := h.verifier.Verify(ctx, token)
 	if err != nil {
+		slog.Error("otlp ingress credential authority verification failed", "path", r.URL.Path, "remote", r.RemoteAddr, "error", err)
 		http.Error(w, "credential authority unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	if principal.AgentID == "" || principal.ExpiresAt.Before(time.Now()) && !principal.ExpiresAt.IsZero() {
+		slog.Warn("otlp ingress rejected unauthorized or expired credential", "path", r.URL.Path, "agent_id", principal.AgentID, "remote", r.RemoteAddr)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	if principal.Scope != "otlp.write" {
+		slog.Warn("otlp ingress rejected insufficient credential scope", "path", r.URL.Path, "agent_id", principal.AgentID, "scope", principal.Scope)
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -110,6 +115,7 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "OTLP body too large", http.StatusRequestEntityTooLarge)
 			return
 		}
+		slog.Warn("otlp ingress invalid request body", "path", r.URL.Path, "agent_id", principal.AgentID, "error", err)
 		http.Error(w, "invalid OTLP request body", http.StatusBadRequest)
 		return
 	}
@@ -121,23 +127,27 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		clean, err = rewriteAgentID(body, signalField(r.URL.Path), principal.AgentID, principal.NodeID)
 	}
 	if err != nil {
+		slog.Warn("otlp ingress invalid payload", "path", r.URL.Path, "agent_id", principal.AgentID, "content_type", contentType, "error", err)
 		http.Error(w, "invalid OTLP payload", http.StatusBadRequest)
 		return
 	}
 
 	forward, err := http.NewRequestWithContext(ctx, http.MethodPost, h.gateway+r.URL.Path, bytes.NewReader(clean))
 	if err != nil {
+		slog.Error("otlp ingress failed to build gateway request", "path", r.URL.Path, "gateway", h.gateway, "error", err)
 		http.Error(w, "Gateway unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	forward.Header.Set("Content-Type", contentType)
 	response, err := h.client.Do(forward)
 	if err != nil {
+		slog.Error("otlp ingress gateway forward failed", "path", r.URL.Path, "gateway", h.gateway, "agent_id", principal.AgentID, "error", err)
 		http.Error(w, "Gateway unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		slog.Error("otlp ingress gateway returned non-2xx status", "path", r.URL.Path, "gateway", h.gateway, "agent_id", principal.AgentID, "status_code", response.StatusCode)
 		http.Error(w, "Gateway unavailable", http.StatusServiceUnavailable)
 		return
 	}

@@ -322,7 +322,7 @@ func buildSupervisorEnvironment(statePath string, collector SupervisorCollectorO
 	environment := make([]string, 0, len(userEntries)+4)
 	environment = append(environment, userEntries...)
 	environment = append(environment,
-		"OTEL_GATEWAY_ENDPOINT="+collector.GatewayEndpoint,
+		"OTEL_GATEWAY_ENDPOINT="+normalizeOTELGatewayEndpoint(collector.GatewayEndpoint),
 		"AR_IMMS_COLLECTOR_STORAGE_DIR="+storageDir,
 	)
 	if collector.OTLPTokenFile != "" {
@@ -332,6 +332,18 @@ func buildSupervisorEnvironment(statePath string, collector SupervisorCollectorO
 		)
 	}
 	return environment, nil
+}
+
+func normalizeOTELGatewayEndpoint(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	lower := strings.ToLower(trimmed)
+	switch {
+	case strings.HasPrefix(lower, "https://"):
+		trimmed = trimmed[len("https://"):]
+	case strings.HasPrefix(lower, "http://"):
+		trimmed = trimmed[len("http://"):]
+	}
+	return strings.TrimRight(trimmed, "/")
 }
 
 func prepareCollectorStorageDir(statePath string) (string, error) {

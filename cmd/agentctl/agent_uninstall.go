@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/ar-imms/telemetry-agent/internal/agentstate"
 	"github.com/ar-imms/telemetry-agent/internal/identity/host"
 	"github.com/ar-imms/telemetry-agent/internal/runtime/collector/activation"
+	dependencydomain "github.com/ar-imms/telemetry-agent/internal/runtime/dependencies/domain"
 	"github.com/ar-imms/telemetry-agent/internal/runtime/service"
 )
 
@@ -35,6 +37,8 @@ type managedAgentUninstaller struct {
 	collectPlatform     func() (identity.PlatformInfo, error)
 	currentExecutable   func() (string, error)
 	resolveExecutable   func(string) (string, error)
+	isServiceRunning    func(context.Context, string) (bool, error)
+	teardownDependency  dependencyTeardownFunc
 	requestUninstalls   dependencyUninstallRequestFunc
 	waitForDependencies dependencyTeardownWaitFunc
 	newRemover          agentRemoverFactory
@@ -130,13 +134,34 @@ func (u managedAgentUninstaller) Uninstall(
 	uninstallContext, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	if err := requestUninstalls(uninstallContext, statePath); err != nil {
-		return fmt.Errorf("request dependency uninstalls: %w", err)
-	}
-
-	finalState, err := waitForDependencies(uninstallContext, statePath)
-	if err != nil {
-		return fmt.Errorf("wait for dependency teardowns: %w", err)
+	var finalState agentstate.State
+	switch {
+	case u.isServiceRunning != nil && len(state.Dependencies) == 0:
+		finalState = state
+	case u.isServiceRunning != nil:
+		if err := requestUninstalls(uninstallContext, statePath); err != nil {
+			return fmt.Errorf("request dependency uninstalls: %w", err)
+		}
+		running, runningErr := u.isServiceRunning(uninstallContext, state.Installation.ServiceName)
+		if runningErr == nil && !running {
+			finalState, err = teardownStoppedServiceDependencies(uninstallContext, store, u.teardownDependency)
+			if err != nil {
+				return fmt.Errorf("teardown stopped service dependencies: %w", err)
+			}
+			break
+		}
+		finalState, err = waitForDependencies(uninstallContext, statePath)
+		if err != nil {
+			return fmt.Errorf("wait for dependency teardowns: %w", err)
+		}
+	default:
+		if err := requestUninstalls(uninstallContext, statePath); err != nil {
+			return fmt.Errorf("request dependency uninstalls: %w", err)
+		}
+		finalState, err = waitForDependencies(uninstallContext, statePath)
+		if err != nil {
+			return fmt.Errorf("wait for dependency teardowns: %w", err)
+		}
 	}
 	if len(finalState.Dependencies) != 0 {
 		return fmt.Errorf(
@@ -233,9 +258,11 @@ func newManagedAgentUninstaller(
 	requester := managedAgentUninstallRequester{}
 
 	uninstaller := managedAgentUninstaller{
-		collectPlatform:   collectPlatform,
-		currentExecutable: currentExecutable,
-		requestUninstalls: requester.Request,
+		collectPlatform:    collectPlatform,
+		currentExecutable:  currentExecutable,
+		isServiceRunning:   agentinstallation.IsServiceRunning,
+		teardownDependency: defaultDependencyTeardown,
+		requestUninstalls:  requester.Request,
 		waitForDependencies: func(
 			ctx context.Context,
 			statePath string,
@@ -276,4 +303,43 @@ func purgeAgentStateAndCredentials(statePath, supervisorStateDir string) error {
 		}
 	}
 	return nil
+}
+
+func teardownStoppedServiceDependencies(
+	ctx context.Context,
+	store agentstate.Repository,
+	teardown dependencyTeardownFunc,
+) (agentstate.State, error) {
+	state, err := store.Load()
+	if err != nil {
+		return agentstate.State{}, fmt.Errorf("load Agent state for stopped-service teardown: %w", err)
+	}
+	names := make([]string, 0, len(state.Dependencies))
+	for name := range state.Dependencies {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		dep := state.Dependencies[name]
+		if dep.PendingTeardown == nil {
+			continue
+		}
+		if state.OwnsDependency(name) && teardown != nil {
+			if err := teardown(ctx, name, dependencydomain.TeardownActionUninstall, state.OwnedDependencyResources(name)); err != nil {
+				return agentstate.State{}, fmt.Errorf("teardown dependency %q: %w", name, err)
+			}
+		}
+		updated, err := store.Update(func(current *agentstate.State) error {
+			latest, exists := current.Dependencies[name]
+			if !exists || latest.PendingTeardown == nil {
+				return nil
+			}
+			return current.CompleteTeardown(name, latest.PendingTeardown.Generation)
+		})
+		if err != nil {
+			return agentstate.State{}, fmt.Errorf("complete teardown for %q: %w", name, err)
+		}
+		state = updated
+	}
+	return state, nil
 }

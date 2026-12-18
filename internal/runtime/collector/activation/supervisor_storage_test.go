@@ -54,3 +54,16 @@ func TestPrepareCollectorStorageDirRequiresStatePath(t *testing.T) {
 		t.Fatal("expected error for blank statePath")
 	}
 }
+
+func TestNormalizeOTELGatewayEndpointStripsScheme(t *testing.T) {
+	cases := map[string]string{
+		"otlp.example:4317": "otlp.example:4317",
+		"https://ar-imms-ovh-sg-01.tailfd1840.ts.net:14319": "ar-imms-ovh-sg-01.tailfd1840.ts.net:14319",
+		"HTTP://otlp.local:14319/":                          "otlp.local:14319",
+	}
+	for input, want := range cases {
+		if got := normalizeOTELGatewayEndpoint(input); got != want {
+			t.Fatalf("normalizeOTELGatewayEndpoint(%q) = %q, want %q", input, got, want)
+		}
+	}
+}

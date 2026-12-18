@@ -147,6 +147,7 @@ func runEnrollment(
 				return 1
 			}
 		}
+		restartEnrolledService(ctx, *statePath, deps.restartInstalledService, stdout, stderr)
 	}
 
 	fmt.Fprintf(stdout, "Fleet enrollment complete: agent_id=%s node_id=%s credential_id=%s\n", result.AgentID, result.NodeID, result.CredentialID)
@@ -270,4 +271,34 @@ func startFleetUpgradeLoop(ctx context.Context, statePath string, gate *agentlif
 		}
 	}
 	loop.Run(ctx)
+}
+
+func restartEnrolledService(
+	ctx context.Context,
+	statePath string,
+	restart func(context.Context, string) (bool, error),
+	stdout io.Writer,
+	stderr io.Writer,
+) {
+	if restart == nil {
+		return
+	}
+	state, err := newAgentStateStore(statePath).Load()
+	if err != nil || state.Installation == nil {
+		return
+	}
+	serviceName := strings.TrimSpace(state.Installation.ServiceName)
+	if serviceName == "" {
+		return
+	}
+	restartCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	restarted, restartErr := restart(restartCtx, serviceName)
+	if restartErr != nil {
+		fmt.Fprintf(stderr, "warning: could not restart Agent service %q after enrollment (%v); restart it manually to start OpAMP Supervisor\n", serviceName, restartErr)
+		return
+	}
+	if restarted {
+		fmt.Fprintf(stdout, "Restarted Agent service (%s) to apply Fleet Supervisor provisioning.\n", serviceName)
+	}
 }
