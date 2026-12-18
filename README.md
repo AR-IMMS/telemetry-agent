@@ -26,7 +26,7 @@ Rather than templating or merging collector YAML locally, `agentctl` acts as a t
   --otlp-ca-file C:\ProgramData\AR-IMMS\certs\ingress-root.crt `
   --env prod --host-tag role=worker
 
-# 2. Enroll host with single-use invitation token from core-backend
+# 2. Enroll host with single-use invitation token from core-backend (auto-restarts running service)
 $env:AR_IMMS_FLEET_INVITATION_TOKEN = "<invitation-token>"
 .\agentctl.exe enroll `
   --fleet-origin https://<fleet-host>:28081 `
