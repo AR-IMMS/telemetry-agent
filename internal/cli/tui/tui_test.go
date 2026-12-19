@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -503,5 +504,110 @@ func TestFormatVersionLabel(t *testing.T) {
 		if got := FormatVersionLabel(tc.in); got != tc.want {
 			t.Fatalf("FormatVersionLabel(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestCommandCenterTransitionsWithoutQuittingAltScreen(t *testing.T) {
+	var enrolledOrigin string
+	var uninstalled bool
+	cb := CommandCenterCallbacks{
+		FetchStatus: func(context.Context) (diagnostics.Report, *agenthealth.Snapshot) {
+			return diagnostics.Report{
+				AgentID: "agent-1",
+				Fleet:   diagnostics.ProbeResult{Endpoint: "wss://fleet.example/v1/opamp", Reachable: true, LatencyMS: 10},
+			}, &agenthealth.Snapshot{Status: agenthealth.StatusHealthy}
+		},
+		LoadEnrollDefaults: func() EnrollWizardDefaults {
+			return EnrollWizardDefaults{FleetOrigin: "https://fleet.example:28081", ProvisionSupervisor: true}
+		},
+		ExecuteEnroll: func(_ context.Context, res EnrollPromptResult) (string, error) {
+			enrolledOrigin = res.FleetOrigin
+			return "Fleet enrollment complete", nil
+		},
+		ExecuteUninstall: func(context.Context) (string, error) {
+			uninstalled = true
+			return "Uninstalled cleanly", nil
+		},
+	}
+
+	m := NewCommandCenterModel(context.Background(), HomeSummary{Version: "v0.2.3"}, cb)
+
+	// 1) Home -> Status ('1') -> Esc returns to Home without quitting alt-screen.
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'1'}})
+	m = next.(CommandCenterModel)
+	if m.screen != ccScreenStatus || cmd == nil {
+		t.Fatalf("expected ccScreenStatus with fetch cmd, got screen=%v cmd=%v", m.screen, cmd)
+	}
+	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = next.(CommandCenterModel)
+	if m.screen != ccScreenHome {
+		t.Fatalf("expected Esc from Status to return to ccScreenHome, got %v", m.screen)
+	}
+	if cmd != nil {
+		if _, isQuit := cmd().(tea.QuitMsg); isQuit {
+			t.Fatal("returning from Status to Home must NOT emit tea.QuitMsg")
+		}
+	}
+
+	// 2) Home -> Enroll ('2') -> type token -> submit -> async result -> Enter back to Home.
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
+	m = next.(CommandCenterModel)
+	if m.screen != ccScreenEnroll {
+		t.Fatalf("expected ccScreenEnroll, got %v", m.screen)
+	}
+	for _, r := range "inv_secret_123" {
+		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = next.(CommandCenterModel)
+	}
+	for range 6 {
+		next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		m = next.(CommandCenterModel)
+	}
+	if m.screen != ccScreenRunning || cmd == nil {
+		t.Fatalf("expected ccScreenRunning after Enroll submit, got screen=%v", m.screen)
+	}
+	resMsg := cmd()
+	next, _ = m.Update(resMsg)
+	m = next.(CommandCenterModel)
+	if m.screen != ccScreenResult || enrolledOrigin != "https://fleet.example:28081" {
+		t.Fatalf("expected ccScreenResult with enrolledOrigin, got screen=%v origin=%q", m.screen, enrolledOrigin)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(CommandCenterModel)
+	if m.screen != ccScreenHome {
+		t.Fatalf("expected Enter from Result to return to ccScreenHome, got %v", m.screen)
+	}
+
+	// 3) Home -> Uninstall ('7') -> 'n' cancels -> '7' -> 'y' executes.
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'7'}})
+	m = next.(CommandCenterModel)
+	if m.screen != ccScreenUninstallConfirm {
+		t.Fatalf("expected ccScreenUninstallConfirm, got %v", m.screen)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	m = next.(CommandCenterModel)
+	if m.screen != ccScreenHome || uninstalled {
+		t.Fatalf("expected 'n' to cancel uninstall back to Home")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'7'}})
+	m = next.(CommandCenterModel)
+	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	m = next.(CommandCenterModel)
+	if m.screen != ccScreenRunning || cmd == nil {
+		t.Fatalf("expected ccScreenRunning after 'y' confirm")
+	}
+	_ = cmd()
+	if !uninstalled {
+		t.Fatal("expected ExecuteUninstall callback to run")
+	}
+
+	// 4) Exit ('8') emits tea.QuitMsg.
+	m.screen = ccScreenHome
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'8'}})
+	if cmd == nil {
+		t.Fatal("expected quit cmd on Exit")
+	}
+	if _, isQuit := cmd().(tea.QuitMsg); !isQuit {
+		t.Fatal("expected tea.QuitMsg on Exit")
 	}
 }

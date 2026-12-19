@@ -1,14 +1,17 @@
 package main
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/ar-imms/telemetry-agent/internal/agentstate"
 	"github.com/ar-imms/telemetry-agent/internal/cli/tui"
+	"github.com/ar-imms/telemetry-agent/internal/diagnostics"
 	agenthealth "github.com/ar-imms/telemetry-agent/internal/health"
 	agentinstallation "github.com/ar-imms/telemetry-agent/internal/runtime/service"
 )
@@ -25,80 +28,129 @@ func runHomeMenu(
 	if fetchStatus == nil {
 		fetchStatus = defaultFetchHealthStatus
 	}
-	reader := bufio.NewReader(stdin)
 
-	for {
-		summary := collectHomeSummary(ctx, statePath, fetchStatus)
-		action, err := tui.RunHomeMenu(stdin, stdout, summary)
-		if err != nil {
-			fmt.Fprintf(stderr, "home menu: %v\n", err)
-			return 1
+	statusFetcher := func(callCtx context.Context) (diagnostics.Report, *agenthealth.Snapshot) {
+		var livePtr *agenthealth.Snapshot
+		if snap, err := fetchStatus(callCtx, defaultStatusEndpoint); err == nil {
+			livePtr = &snap
 		}
-		switch action {
-		case tui.HomeActionNone, tui.HomeActionExit:
-			return 0
-		case tui.HomeActionStatusWatch:
-			_ = runStatus(ctx, []string{"--watch"}, stdout, stderr, deps)
-		case tui.HomeActionEnroll:
-			_ = runEnrollment(ctx, nil, stdout, stderr, deps)
-			pauseBeforeMenu(reader, stdout)
-		case tui.HomeActionInstall:
-			_ = runInstall(ctx, nil, stdout, stderr, deps)
-			pauseBeforeMenu(reader, stdout)
-		case tui.HomeActionDependencies:
-			tui.ClearScreen(stdout)
-			_ = runDependency(ctx, []string{"status"}, stdout, stderr, deps)
-			pauseBeforeMenu(reader, stdout)
-		case tui.HomeActionDoctor:
-			tui.ClearScreen(stdout)
-			_ = runDoctor(ctx, nil, stdout, stderr, deps)
-			pauseBeforeMenu(reader, stdout)
-		case tui.HomeActionLogs:
-			tui.ClearScreen(stdout)
-			_ = runLogs(ctx, []string{"--lines", "50"}, stdout, stderr)
-			pauseBeforeMenu(reader, stdout)
-		case tui.HomeActionUninstall:
-			tui.ClearScreen(stdout)
-			fmt.Fprint(stdout, "\nType 'yes' to confirm uninstalling AR-IMMS Telemetry Agent: ")
-			line, _ := reader.ReadString('\n')
-			if strings.EqualFold(strings.TrimSpace(line), "yes") {
-				_ = runUninstall(ctx, []string{"--yes"}, stdout, stderr, deps)
-			} else {
-				fmt.Fprintln(stdout, "Uninstall cancelled.")
-			}
-			pauseBeforeMenu(reader, stdout)
-		}
+		return collectSelfDiagnostics(callCtx, statePath, defaultStatusEndpoint, livePtr), livePtr
 	}
+
+	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	initialReport, initialLive := statusFetcher(probeCtx)
+	cancel()
+	initialSummary := tui.SummaryFromReport(initialReport, initialLive)
+
+	cb := tui.CommandCenterCallbacks{
+		FetchStatus: statusFetcher,
+		LoadEnrollDefaults: func() tui.EnrollWizardDefaults {
+			return loadEnrollWizardDefaults(statePath, resolveDefaultFleetCAFile(statePath))
+		},
+		DefaultGateway: defaultGatewayEndpoint,
+		ExecuteEnroll: func(callCtx context.Context, res tui.EnrollPromptResult) (string, error) {
+			return executeCommandCenterEnroll(callCtx, statePath, res, deps)
+		},
+		ExecuteInstall: func(callCtx context.Context, res tui.InstallPromptResult) (string, error) {
+			return executeCommandCenterInstall(callCtx, res, deps)
+		},
+		FetchExporters: func(callCtx context.Context) (string, error) {
+			var out bytes.Buffer
+			code := runDependency(callCtx, []string{"status"}, &out, &out, deps)
+			return out.String(), commandExitError("dependency status", code)
+		},
+		FetchLogs: func(callCtx context.Context) (string, error) {
+			var out bytes.Buffer
+			code := runLogs(callCtx, []string{"--lines", "50"}, &out, &out)
+			return out.String(), commandExitError("logs", code)
+		},
+		ExecuteUninstall: func(callCtx context.Context) (string, error) {
+			var out bytes.Buffer
+			code := runUninstall(callCtx, []string{"--yes"}, &out, &out, deps)
+			return out.String(), commandExitError("uninstall", code)
+		},
+	}
+
+	if err := tui.RunCommandCenter(ctx, stdin, stdout, initialSummary, cb); err != nil {
+		fmt.Fprintf(stderr, "command center: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
-func collectHomeSummary(
+func executeCommandCenterEnroll(
 	ctx context.Context,
 	statePath string,
-	fetchStatus func(context.Context, string) (agenthealth.Snapshot, error),
-) tui.HomeSummary {
-	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-
-	var livePtr *agenthealth.Snapshot
-	if snap, err := fetchStatus(probeCtx, defaultStatusEndpoint); err == nil {
-		livePtr = &snap
+	res tui.EnrollPromptResult,
+	deps dependencies,
+) (string, error) {
+	args := []string{
+		"--fleet-origin", res.FleetOrigin,
+		"--state-path", statePath,
 	}
-	report := collectSelfDiagnostics(probeCtx, statePath, defaultStatusEndpoint, livePtr)
-	version := "v0.2"
-	if livePtr != nil && livePtr.EnvironmentEvidence != nil {
-		version = tui.FormatVersionLabel(livePtr.EnvironmentEvidence.AgentVersion)
+	if res.ReEnroll {
+		args = append(args, "--re-enroll")
 	}
-	return tui.HomeSummary{
-		Version:         version,
-		AgentID:         report.AgentID,
-		FleetReachable:  report.Fleet.Reachable,
-		FleetConfigured: strings.TrimSpace(report.Fleet.Endpoint) != "",
-		TelemetryState:  report.Telemetry.State,
-		TelemetryDetail: report.Telemetry.Detail,
+	if res.ProvisionSupervisor {
+		args = append(args, "--provision-supervisor")
 	}
+	if strings.TrimSpace(res.Environment) != "" || len(res.HostTags) > 0 {
+		_, _ = newAgentStateStore(statePath).Update(func(state *agentstate.State) error {
+			if strings.TrimSpace(res.Environment) != "" {
+				state.Supervisor.Environment = strings.TrimSpace(res.Environment)
+			}
+			if len(res.HostTags) > 0 {
+				state.Supervisor.HostTags = res.HostTags
+			}
+			return nil
+		})
+	}
+	localDeps := deps
+	token := res.InvitationToken
+	localDeps.readFleetInvitationToken = func(io.Writer) (string, error) {
+		return token, nil
+	}
+	var out bytes.Buffer
+	code := runEnrollment(ctx, args, &out, &out, localDeps)
+	return out.String(), commandExitError("enroll", code)
 }
 
-func pauseBeforeMenu(reader *bufio.Reader, stdout io.Writer) {
-	fmt.Fprint(stdout, "\nPress Enter to return to Command Center...")
-	_, _ = reader.ReadString('\n')
+func executeCommandCenterInstall(
+	ctx context.Context,
+	res tui.InstallPromptResult,
+	deps dependencies,
+) (string, error) {
+	args := []string{
+		"--opamp-server-url", res.OpAMPServerURL,
+		"--opamp-credential-source", "fleet",
+	}
+	if strings.TrimSpace(res.GatewayEndpoint) != "" {
+		args = append(args, "--gateway-endpoint", strings.TrimSpace(res.GatewayEndpoint))
+	}
+	if strings.TrimSpace(res.OTLPCAFile) != "" {
+		args = append(args, "--otlp-ca-file", strings.TrimSpace(res.OTLPCAFile))
+	}
+	if strings.TrimSpace(res.Environment) != "" {
+		args = append(args, "--env", strings.TrimSpace(res.Environment))
+	}
+	if len(res.HostTags) > 0 {
+		keys := make([]string, 0, len(res.HostTags))
+		for k := range res.HostTags {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			args = append(args, "--host-tag", fmt.Sprintf("%s=%s", k, res.HostTags[k]))
+		}
+	}
+	var out bytes.Buffer
+	code := runInstall(ctx, args, &out, &out, deps)
+	return out.String(), commandExitError("install", code)
+}
+
+func commandExitError(name string, code int) error {
+	if code == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s exited with code %d", name, code)
 }

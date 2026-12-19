@@ -34,6 +34,7 @@ type StatusViewModel struct {
 	LiveHealth  *agenthealth.Snapshot
 	ShowDoctor  bool
 	WatchMode   bool
+	BackToMenu  bool
 	Width       int
 	LastRefresh time.Time
 	ctx         context.Context
@@ -174,7 +175,11 @@ func (m StatusViewModel) View() string {
 	if m.WatchMode && !m.quitting {
 		b.WriteString("\n")
 		updated := m.LastRefresh.Format("15:04:05")
-		b.WriteString(styleHint.Render(fmt.Sprintf("updated %s • tab: toggle doctor • r: refresh • q: exit", updated)))
+		exitHint := "q: exit"
+		if m.BackToMenu {
+			exitHint = "esc/q: back to menu"
+		}
+		b.WriteString(styleHint.Render(fmt.Sprintf("updated %s • tab: toggle doctor • r: refresh • %s", updated, exitHint)))
 	}
 	return styleCard.MaxWidth(width).Render(b.String()) + "\n"
 }
