@@ -12,5 +12,11 @@ extensions:
 service:
   telemetry:
     metrics:
-      level: none
+      level: basic
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 127.0.0.1
+                port: 13135
   extensions: [health_check, bearertokenauth/otlp]

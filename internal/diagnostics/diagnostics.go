@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"time"
 )
@@ -33,6 +34,8 @@ type Config struct {
 	SupervisorConfigPath string
 	CollectorBinaryPath  string
 	CollectorHealthURL   string
+	CollectorMetricsURL  string
+	EnabledDependencies  []string
 	NATSConfigured       bool
 	SignatureEnforced    bool
 	StateWarning         string
@@ -86,6 +89,8 @@ type Report struct {
 	Gateway      ProbeResult       `json:"gateway"`
 	Supervisor   RuntimeStatus     `json:"supervisor"`
 	Collector    RuntimeStatus     `json:"collector"`
+	Telemetry    TelemetryStatus   `json:"telemetry"`
+	Dependencies DependencySummary `json:"dependencies"`
 	Operations   OperationsStatus  `json:"operations"`
 	StateWarning string            `json:"state_warning,omitempty"`
 }
@@ -114,6 +119,10 @@ func Run(ctx context.Context, cfg Config) Report {
 			BinaryPath:    strings.TrimSpace(cfg.CollectorBinaryPath),
 			BinaryPresent: fileExists(cfg.CollectorBinaryPath),
 			Detail:        strings.TrimSpace(cfg.CollectorHealthURL),
+		},
+		Telemetry: probeCollectorTelemetry(ctx, cfg.CollectorMetricsURL),
+		Dependencies: DependencySummary{
+			Enabled: sortedUniqueStrings(cfg.EnabledDependencies),
 		},
 		Operations: OperationsStatus{
 			NATSConfigured:    cfg.NATSConfigured,
@@ -245,6 +254,30 @@ func fileSHA256Short(path string) string {
 	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])[:12]
+}
+
+func sortedUniqueStrings(items []string) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(items))
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	sort.Strings(out)
+	return out
 }
 
 // FormatSummaryLine formats a concise one-line status summary.

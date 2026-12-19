@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"os/signal"
+
+	"github.com/ar-imms/telemetry-agent/internal/cli/tui"
 )
 
 func main() {
@@ -74,6 +76,9 @@ func runLegacy(
 	deps dependencies,
 ) int {
 	if len(args) == 0 {
+		if tui.IsInteractiveTTY(stdout) && tui.IsInteractiveTTY(os.Stdin) {
+			return runHomeMenu(ctx, os.Stdin, stdout, stderr, deps)
+		}
 		fmt.Fprintln(stderr, "usage error: command is required")
 		fmt.Fprintln(stderr)
 		writeRootHelp(stderr)

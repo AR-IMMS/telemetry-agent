@@ -398,3 +398,92 @@ func TestWizardProgramBracketedPasteEndToEnd(t *testing.T) {
 		t.Fatal("timed out waiting for wizard program")
 	}
 }
+
+func TestStatusViewModelRendersTelemetryAndEliminatesUnknownNoise(t *testing.T) {
+	report := diagnostics.Report{
+		AgentID: "agent-1",
+		Fleet:   diagnostics.ProbeResult{Endpoint: "wss://fleet.example/v1/opamp", Reachable: true, LatencyMS: 12},
+		Gateway: diagnostics.ProbeResult{Endpoint: "https://ingress.example:14319", Reachable: true, LatencyMS: 15},
+		Telemetry: diagnostics.TelemetryStatus{
+			Observed:       true,
+			State:          "failing",
+			PointsReceived: 120,
+			PointsSent:     0,
+			PointsFailed:   120,
+			Detail:         "0 sent, 120 failed — check OTLP auth or gateway",
+		},
+		Dependencies: diagnostics.DependencySummary{
+			Enabled: []string{"libre-hardware-monitor", "windows-exporter"},
+		},
+		Supervisor: diagnostics.RuntimeStatus{BinaryPresent: true, ConfigHash: "abc123def456"},
+		Collector:  diagnostics.RuntimeStatus{BinaryPresent: true},
+	}
+	live := &agenthealth.Snapshot{
+		Status: agenthealth.StatusHealthy,
+		Assessment: agenthealth.Assessment{
+			Components: []agenthealth.ComponentEvidence{
+				{Component: agenthealth.ComponentAgentRuntime, State: agenthealth.EvidenceHealthy, ReasonCode: "status_snapshot_generated"},
+				{Component: agenthealth.ComponentSupervisor, State: agenthealth.EvidenceHealthy, ReasonCode: "managed_supervisor_collector_ready"},
+				{Component: agenthealth.ComponentCollector, State: agenthealth.EvidenceHealthy, ReasonCode: "collector_ready"},
+				{Component: agenthealth.ComponentTelemetryDelivery, State: agenthealth.EvidenceUnknown, ReasonCode: "backend_receipt_not_measured"},
+			},
+		},
+	}
+
+	m := NewStatusModel(report, live, true)
+	view := m.View()
+	if !strings.Contains(view, "DELIVERY FAILING") {
+		t.Fatalf("expected DELIVERY FAILING top badge when telemetry is failing:\n%s", view)
+	}
+	if !strings.Contains(view, "libre-hardware-monitor, windows-exporter") {
+		t.Fatalf("expected enabled exporters in view:\n%s", view)
+	}
+	if !strings.Contains(view, "remote-managed") {
+		t.Fatalf("expected remote-managed configuration in Doctor Evidence:\n%s", view)
+	}
+	if strings.Contains(view, "not measured locally") {
+		t.Fatalf("expected misleading unknown delivery text to be replaced:\n%s", view)
+	}
+}
+
+func TestHomeMenuModelNavigationAndSelection(t *testing.T) {
+	m := NewHomeMenuModel(HomeSummary{
+		Version:         "v0.2.3",
+		AgentID:         "agent-1",
+		FleetReachable:  true,
+		FleetConfigured: true,
+		TelemetryState:  "delivering",
+		TelemetryDetail: "500 pts sent, 0 failed",
+	})
+	view := m.View()
+	if !strings.Contains(view, "Command Center") || !strings.Contains(view, "delivering") {
+		t.Fatalf("unexpected Home Menu view:\n%s", view)
+	}
+
+	// Move down twice -> index 2 (Install / Configure Agent), then press Enter.
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m = next.(HomeMenuModel)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	m = next.(HomeMenuModel)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(HomeMenuModel)
+	if m.SelectedAction() != HomeActionInstall {
+		t.Fatalf("SelectedAction() = %v, want HomeActionInstall", m.SelectedAction())
+	}
+
+	// Number hotkey '5' selects Doctor directly.
+	m2 := NewHomeMenuModel(HomeSummary{})
+	next, _ = m2.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'5'}})
+	m2 = next.(HomeMenuModel)
+	if m2.SelectedAction() != HomeActionDoctor {
+		t.Fatalf("hotkey '5' SelectedAction() = %v, want HomeActionDoctor", m2.SelectedAction())
+	}
+
+	// Esc exits cleanly.
+	m3 := NewHomeMenuModel(HomeSummary{})
+	next, _ = m3.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m3 = next.(HomeMenuModel)
+	if m3.SelectedAction() != HomeActionExit {
+		t.Fatalf("Esc SelectedAction() = %v, want HomeActionExit", m3.SelectedAction())
+	}
+}
