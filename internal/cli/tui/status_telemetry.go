@@ -97,3 +97,21 @@ func formatDoctorCollectionState(t diagnostics.TelemetryStatus, maxVal int) stri
 	}
 	return styleDim.Render("○ idle (0 pts received)")
 }
+
+// FormatVersionLabel shortens Go pseudo-versions and dirty suffixes for TUI headers.
+func FormatVersionLabel(raw string) string {
+	v := strings.TrimSpace(raw)
+	if v == "" || v == "unknown" {
+		return "v0.2"
+	}
+	if idx := strings.Index(v, "-0."); idx > 0 {
+		return v[:idx] + "-dev"
+	}
+	if strings.HasSuffix(v, "+dirty") {
+		return strings.TrimSuffix(v, "+dirty") + "-dev"
+	}
+	if len(v) > 20 {
+		return strings.TrimRight(v[:20], "-.")
+	}
+	return v
+}

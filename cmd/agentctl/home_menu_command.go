@@ -46,15 +46,19 @@ func runHomeMenu(
 			_ = runInstall(ctx, nil, stdout, stderr, deps)
 			pauseBeforeMenu(reader, stdout)
 		case tui.HomeActionDependencies:
+			tui.ClearScreen(stdout)
 			_ = runDependency(ctx, []string{"status"}, stdout, stderr, deps)
 			pauseBeforeMenu(reader, stdout)
 		case tui.HomeActionDoctor:
+			tui.ClearScreen(stdout)
 			_ = runDoctor(ctx, nil, stdout, stderr, deps)
 			pauseBeforeMenu(reader, stdout)
 		case tui.HomeActionLogs:
+			tui.ClearScreen(stdout)
 			_ = runLogs(ctx, []string{"--lines", "50"}, stdout, stderr)
 			pauseBeforeMenu(reader, stdout)
 		case tui.HomeActionUninstall:
+			tui.ClearScreen(stdout)
 			fmt.Fprint(stdout, "\nType 'yes' to confirm uninstalling AR-IMMS Telemetry Agent: ")
 			line, _ := reader.ReadString('\n')
 			if strings.EqualFold(strings.TrimSpace(line), "yes") {
@@ -81,12 +85,8 @@ func collectHomeSummary(
 	}
 	report := collectSelfDiagnostics(probeCtx, statePath, defaultStatusEndpoint, livePtr)
 	version := "v0.2"
-	if livePtr != nil && livePtr.EnvironmentEvidence != nil && strings.TrimSpace(livePtr.EnvironmentEvidence.AgentVersion) != "" {
-		v := strings.TrimSpace(livePtr.EnvironmentEvidence.AgentVersion)
-		if len(v) > 24 {
-			v = v[:24]
-		}
-		version = v
+	if livePtr != nil && livePtr.EnvironmentEvidence != nil {
+		version = tui.FormatVersionLabel(livePtr.EnvironmentEvidence.AgentVersion)
 	}
 	return tui.HomeSummary{
 		Version:         version,

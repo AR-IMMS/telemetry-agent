@@ -226,7 +226,7 @@ func WatchStatus(ctx context.Context, w io.Writer, interval time.Duration, fetch
 	model.ctx = ctx
 	model.interval = interval
 	model.fetch = fetch
-	p := tea.NewProgram(model, tea.WithOutput(w), tea.WithContext(ctx))
+	p := tea.NewProgram(model, tea.WithOutput(w), tea.WithContext(ctx), tea.WithAltScreen())
 	_, err := p.Run()
 	return err
 }
@@ -380,14 +380,7 @@ func agentVersionLabel(live *agenthealth.Snapshot) string {
 	if live == nil || live.EnvironmentEvidence == nil {
 		return "v0.2"
 	}
-	v := strings.TrimSpace(live.EnvironmentEvidence.AgentVersion)
-	if v == "" || v == "unknown" {
-		return "v0.2"
-	}
-	if len(v) > 24 {
-		return v[:24]
-	}
-	return v
+	return FormatVersionLabel(live.EnvironmentEvidence.AgentVersion)
 }
 
 func hostLabel(live *agenthealth.Snapshot) string {

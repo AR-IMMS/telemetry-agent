@@ -193,12 +193,19 @@ func formatHomeTelemetry(state, detail string, maxVal int) string {
 	}
 }
 
+// ClearScreen resets the terminal viewport on interactive TTYs before rendering non-TUI output.
+func ClearScreen(w io.Writer) {
+	if IsInteractiveTTY(w) {
+		_, _ = io.WriteString(w, "\x1b[2J\x1b[H")
+	}
+}
+
 // RunHomeMenu runs the interactive Home Menu launcher and returns the selected action.
 func RunHomeMenu(stdin io.Reader, stdout io.Writer, summary HomeSummary) (HomeAction, error) {
 	if !IsInteractiveTTY(stdout) {
 		return HomeActionNone, fmt.Errorf("interactive home menu requires a TTY")
 	}
-	p := tea.NewProgram(NewHomeMenuModel(summary), tea.WithInput(stdin), tea.WithOutput(stdout))
+	p := tea.NewProgram(NewHomeMenuModel(summary), tea.WithInput(stdin), tea.WithOutput(stdout), tea.WithAltScreen())
 	finalModel, err := p.Run()
 	if err != nil {
 		return HomeActionNone, err
