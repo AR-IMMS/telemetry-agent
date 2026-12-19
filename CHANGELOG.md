@@ -1,3 +1,17 @@
+## [0.2.3] - 2026-12-20
+
+### Added
+- **Single-program Interactive Command Center TUI (`agentctl`):** Running `agentctl` (or double-clicking `agentctl.exe`) with no arguments on an interactive TTY opens a continuous alt-screen Bubbletea Command Center (`Live Status & Watch`, `Enroll / Re-enroll`, `Install`, `Exporters`, `Doctor`, `Logs`, `Uninstall`) with zero terminal flash between screens ([#57](https://github.com/AR-IMMS/telemetry-agent/pull/57), [#58](https://github.com/AR-IMMS/telemetry-agent/pull/58), [#59](https://github.com/AR-IMMS/telemetry-agent/pull/59)).
+- **Live Telemetry Collection & Delivery status (`127.0.0.1:13135/metrics`):** Enabled loopback-only Collector self-telemetry (`level: basic`) in `otel-minimal.yaml` (auto-disabled for ephemeral test ports). Added `internal/diagnostics/telemetry_probe.go` to surface live `Telemetry` counters (`delivering` / `degraded` / `failing` / `idle`) and enabled `Exporters` in `agentctl status` and `doctor` ([#57](https://github.com/AR-IMMS/telemetry-agent/pull/57)).
+- **Host hardware metadata reporting:** Collects `OSVersion`, `Vendor`, `SerialNumber`, `IPAddresses`, and `CPUArch` for OpAMP `AgentDescription` ([#55](https://github.com/AR-IMMS/telemetry-agent/pull/55)).
+
+### Changed
+- **Upgraded `agentctl enroll` TUI & automatic Fleet CA detection:** Prefills Fleet URL, Environment, and Host Tags from `state.db`, focuses directly on `Invitation Token` when Fleet URL is known, adds Space-toggleable `Re-enroll existing Agent` and `Provision & restart Supervisor` checkboxes, and auto-resolves `fleet-root.crt` from `state.db` or standard OS cert paths ([#56](https://github.com/AR-IMMS/telemetry-agent/pull/56)).
+- **Clean `doctor` & version header formatting:** Replaced confusing `unknown` rows in `Doctor Evidence` with truthful local state (`OpAMP Fleet`, `Configuration`, `Exporters`, `Telemetry Collection`, `Telemetry Delivery`), added `FLEET CONNECTED • DELIVERY FAILING` warning badge, and formatted Go pseudo-versions as clean `-dev` labels ([#57](https://github.com/AR-IMMS/telemetry-agent/pull/57), [#58](https://github.com/AR-IMMS/telemetry-agent/pull/58)).
+
+### Fixed
+- **Automatic OTLP bearer token re-provisioning on re-enroll / rotation:** `watchSupervisorCredential` now watches both OpAMP `CredentialRef` and `OTLPCredentialRef`, and `runManagedSupervisorOnce` + `agentctl enroll` refresh `otlp-collector.token` automatically via `PrepareCollectorOTLPToken`, eliminating silent `401` drops without requiring a manual OS service restart ([#57](https://github.com/AR-IMMS/telemetry-agent/pull/57)).
+
 ## [0.2.2] - 2026-12-18
 
 ### Changed
