@@ -101,7 +101,7 @@ func RunEnrollWizardWithDefaults(stdin io.Reader, stdout io.Writer, defaults Enr
 	if !IsInteractiveTTY(stdout) {
 		return EnrollPromptResult{}, fmt.Errorf("interactive enrollment wizard requires a TTY; pass --fleet-origin and AR_IMMS_FLEET_INVITATION_TOKEN")
 	}
-	p := tea.NewProgram(NewEnrollWizardModelWithDefaults(defaults), tea.WithInput(stdin), tea.WithOutput(stdout))
+	p := tea.NewProgram(NewEnrollWizardModelWithDefaults(defaults), tea.WithInput(stdin), tea.WithOutput(stdout), tea.WithAltScreen())
 	finalModel, err := p.Run()
 	if err != nil {
 		return EnrollPromptResult{}, err

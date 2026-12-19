@@ -487,3 +487,21 @@ func TestHomeMenuModelNavigationAndSelection(t *testing.T) {
 		t.Fatalf("Esc SelectedAction() = %v, want HomeActionExit", m3.SelectedAction())
 	}
 }
+
+func TestFormatVersionLabel(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", "v0.2"},
+		{"unknown", "v0.2"},
+		{"v0.2.3", "v0.2.3"},
+		{"v0.2.3+dirty", "v0.2.3-dev"},
+		{"v0.2.3-0.20261219101152-dab50e7f38f7+dirty", "v0.2.3-dev"},
+	}
+	for _, tc := range cases {
+		if got := FormatVersionLabel(tc.in); got != tc.want {
+			t.Fatalf("FormatVersionLabel(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

@@ -70,7 +70,7 @@ func RunInstallWizard(stdin io.Reader, stdout io.Writer, defaultGateway string) 
 	if !IsInteractiveTTY(stdout) {
 		return InstallPromptResult{}, fmt.Errorf("interactive install wizard requires a TTY; pass --opamp-server-url")
 	}
-	p := tea.NewProgram(NewInstallWizardModel(defaultGateway), tea.WithInput(stdin), tea.WithOutput(stdout))
+	p := tea.NewProgram(NewInstallWizardModel(defaultGateway), tea.WithInput(stdin), tea.WithOutput(stdout), tea.WithAltScreen())
 	finalModel, err := p.Run()
 	if err != nil {
 		return InstallPromptResult{}, err
