@@ -376,6 +376,23 @@ func buildSupervisorAgentAttributes(statePath string, managed opampdomain.Superv
 			hostname = info.Hostname
 		}
 	}
+	hw := hostidentity.CollectHardwareInfo()
+	if strings.TrimSpace(hw.CPUArch) != "" {
+		arch = hw.CPUArch
+	}
 	envKeys := LoadCollectorEnvKeys(statePath)
-	return opampsupervisorconfig.BuildAgentAttributesWithEnvKeys(osName, arch, hostname, managed.Environment, managed.HostTags, envKeys)
+	return opampsupervisorconfig.BuildAgentAttributesFull(
+		osName,
+		arch,
+		hostname,
+		managed.Environment,
+		managed.HostTags,
+		envKeys,
+		opampsupervisorconfig.HostHardwareAttributes{
+			OSVersion:    hw.OSVersion,
+			Vendor:       hw.Vendor,
+			SerialNumber: hw.SerialNumber,
+			IPAddresses:  hw.IPAddresses,
+		},
+	)
 }

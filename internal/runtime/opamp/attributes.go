@@ -15,6 +15,14 @@ const (
 	AgentEnvKeysAttribute = "arimms.env_keys"
 )
 
+// HostHardwareAttributes carries bounded host hardware facts emitted via OpAMP AgentDescription.
+type HostHardwareAttributes struct {
+	OSVersion    string
+	Vendor       string
+	SerialNumber string
+	IPAddresses  []string
+}
+
 // BuildAgentAttributes constructs normalized OpAMP non_identifying_attributes
 // matching fleet-manager's normalizeReport & Policy.Matches contract.
 func BuildAgentAttributes(osName, arch, hostname, env string, hostTags map[string]string) map[string]string {
@@ -23,7 +31,12 @@ func BuildAgentAttributes(osName, arch, hostname, env string, hostTags map[strin
 
 // BuildAgentAttributesWithEnvKeys builds normalized OpAMP attributes including configured env variable names (never values).
 func BuildAgentAttributesWithEnvKeys(osName, arch, hostname, env string, hostTags map[string]string, envKeys []string) map[string]string {
-	attrs := make(map[string]string, len(hostTags)+8)
+	return BuildAgentAttributesFull(osName, arch, hostname, env, hostTags, envKeys, HostHardwareAttributes{})
+}
+
+// BuildAgentAttributesFull builds normalized OpAMP attributes including env keys and bounded host hardware facts.
+func BuildAgentAttributesFull(osName, arch, hostname, env string, hostTags map[string]string, envKeys []string, hw HostHardwareAttributes) map[string]string {
+	attrs := make(map[string]string, len(hostTags)+12)
 	if v := strings.ToLower(strings.TrimSpace(osName)); v != "" {
 		attrs["os.type"] = v
 	}
@@ -35,6 +48,18 @@ func BuildAgentAttributesWithEnvKeys(osName, arch, hostname, env string, hostTag
 	}
 	if v := strings.TrimSpace(env); v != "" {
 		attrs["deployment.environment.name"] = v
+	}
+	if v := boundAttrValue(hw.OSVersion); v != "" {
+		attrs["os.description"] = v
+	}
+	if v := boundAttrValue(hw.Vendor); v != "" {
+		attrs["host.vendor"] = v
+	}
+	if v := boundAttrValue(hw.SerialNumber); v != "" {
+		attrs["host.serial_number"] = v
+	}
+	if encodedIPs := encodeIPAddresses(hw.IPAddresses); encodedIPs != "" {
+		attrs["host.ip"] = encodedIPs
 	}
 
 	for rawKey, rawVal := range hostTags {
@@ -109,4 +134,44 @@ func normalizeHostTagKey(raw string) string {
 		}
 	}
 	return "arimms.tag." + trimmed
+}
+
+func boundAttrValue(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) > maxAttrValueLength {
+		return strings.TrimSpace(trimmed[:maxAttrValueLength])
+	}
+	return trimmed
+}
+
+func encodeIPAddresses(rawIPs []string) string {
+	if len(rawIPs) == 0 {
+		return ""
+	}
+	seen := make(map[string]struct{}, len(rawIPs))
+	var b strings.Builder
+	count := 0
+	for _, raw := range rawIPs {
+		ip := strings.TrimSpace(raw)
+		if ip == "" {
+			continue
+		}
+		if _, dup := seen[ip]; dup {
+			continue
+		}
+		addLen := len(ip)
+		if b.Len() > 0 {
+			addLen++
+		}
+		if b.Len()+addLen > maxAttrValueLength || count >= 8 {
+			break
+		}
+		seen[ip] = struct{}{}
+		if b.Len() > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(ip)
+		count++
+	}
+	return b.String()
 }
