@@ -218,6 +218,21 @@ func TestEnsureMinimalConfigs(t *testing.T) {
 	}
 }
 
+func TestBuildAgentAttributesFull_EmitsHostHardwareAttributes(t *testing.T) {
+	attrs := BuildAgentAttributesFull("windows", "amd64", "DESKTOP-WIN11", "prod", nil, nil, HostHardwareAttributes{
+		OSVersion:    "Windows 11 Pro 23H2",
+		Vendor:       "LENOVO",
+		SerialNumber: "PF3A9K21",
+		IPAddresses:  []string{"192.168.1.45", "192.168.1.45", "2001:db8::1"},
+	})
+	if attrs["os.description"] != "Windows 11 Pro 23H2" ||
+		attrs["host.vendor"] != "LENOVO" ||
+		attrs["host.serial_number"] != "PF3A9K21" ||
+		attrs["host.ip"] != "192.168.1.45,2001:db8::1" {
+		t.Fatalf("unexpected hardware attributes: %#v", attrs)
+	}
+}
+
 func readFileForTest(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
