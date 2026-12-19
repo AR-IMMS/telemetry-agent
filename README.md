@@ -14,7 +14,7 @@ Rather than templating or merging collector YAML locally, `agentctl` acts as a t
 ## Quick Start
 
 > For full OVH / Coolify / Tailscale cloud setup, see the [Cloud Monitoring Onboarding Runbook](docs/local/runbooks/cloud-monitoring-onboarding.md).
-> **Interactive Launcher:** Running `agentctl` (or double-clicking `agentctl.exe`) with no arguments on an interactive terminal opens the **Command Center TUI** (`Live Status & Watch`, `Enroll / Re-enroll`, `Install`, `Exporters`, `Doctor`, `Logs`, `Uninstall`). All subcommands below also remain directly scriptable.
+> **Interactive Command Center (`v0.2.3+`):** Running `agentctl` (or double-clicking `agentctl.exe`) with no arguments on an interactive TTY opens a single continuous alt-screen TUI (`Live Status & Watch`, `Enroll / Re-enroll`, `Install`, `Exporters`, `Doctor`, `Logs`, `Uninstall`) with zero terminal flash. All subcommands below also remain directly scriptable for automation and CI/CD.
 
 ### Windows (`amd64` — Administrator PowerShell)
 
@@ -129,11 +129,11 @@ telemetry-agent/
 │   ├── agentctl/                 # CLI commands & Cobra entrypoint (install, enroll, env, dependency, upgrade, status, doctor)
 │   └── otlp-ingress/             # Authenticated OTLP edge ingress binary (bearer introspection + NATS revocation)
 ├── internal/
-│   ├── cli/                      # Cobra router, compatibility bridge, Bubble Tea interactive enroll TUI
+│   ├── cli/                      # Cobra router, compatibility bridge, Bubble Tea Command Center, wizards & status TUI
 │   ├── identity/                 # Host evidence, installation UUID, OS credential store (DPAPI/0600), fleet enrollment & OTLP rotation
 │   ├── runtime/
 │   │   ├── opamp/                # supervisor.yaml renderer (v0.165.0 capabilities), attribute mapping, PackageSyncer
-│   │   ├── collector/activation/ # EnrollmentGate, 5s credential/env watcher, Supervisor runtime & Mode B upgrade gate
+│   │   ├── collector/activation/ # EnrollmentGate, 5s OpAMP/OTLP/env watcher, Supervisor runtime & Mode B upgrade gate
 │   │   ├── provisioning/         # Pinned SHA-256 artifact manifests, downloader, atomic .bak swap/rollback
 │   │   ├── dependencies/         # Exporter installers, inspectors, generation-gated teardown (windows/lhm/node)
 │   │   ├── service/              # Windows SCM & Linux systemd domain + lifecycle adapters
@@ -142,7 +142,7 @@ telemetry-agent/
 │   ├── operations/               # NATS JetStream consumer, HMAC-SHA256 verifier, SQLite durable outbox, Docker & typed handlers
 │   ├── otlp/ingress/             # HTTP/OTLP handler, bounded introspection cache, NATS eviction listener
 │   ├── agentstate/               # SQLite state.db persistence (installations, enrollment attempts, dependency ownership)
-│   ├── diagnostics/              # TLS CA verification, socket latency & connectivity probes for `doctor`
+│   ├── diagnostics/              # TLS CA verification, socket latency probes & :13135 Collector telemetry delivery probe
 │   ├── health/                   # Agent health model, local `/v1/status` HTTP server, owner evidence
 │   ├── platform/                 # Shared primitives: atomicfs, filelock, events, SQLite pragmas/migrations
 │   └── testsupport/              # In-process mockfleet & deterministic SQLite fixtures
@@ -178,14 +178,26 @@ The codebase follows a **Bounded-Context Hexagonal Architecture** verified autom
 
 | Command | Purpose |
 |---|---|
+| `agentctl` (no args, TTY) | Opens the continuous alt-screen **Command Center TUI** (`Live Status & Watch`, `Enroll`, `Install`, `Exporters`, `Doctor`, `Logs`, `Uninstall`) |
 | `agentctl install` | Registers Windows Service / `systemd` unit, installs pinned `opampsupervisor v0.165.0` & `ar-imms-otelcol`, stores OpAMP/OTLP config |
-| `agentctl enroll` | Exchanges single-use invitation token for Fleet/OTLP credentials (`--resume`, `--re-enroll`, `--provision-supervisor`, or TUI wizard) |
+| `agentctl enroll` | Exchanges single-use invitation token for Fleet/OTLP credentials (`--resume`, `--re-enroll`, `--provision-supervisor`, or TUI wizard with auto CA detection) |
 | `agentctl env {set\|unset\|list}` | Manages per-host `${env:VAR}` secrets in strict-ACL `collector.env` (`set` reads from `stdin` without echoing values) |
 | `agentctl dependency {list\|install\|status\|pending\|disable\|uninstall}` | Lifecycle-manages `windows-exporter`, `libre-hardware-monitor`, and `node-exporter` |
 | `agentctl upgrade [--check]` | Checks or applies Mode B binary update for `ar-imms-otelcol` with SHA-256 verification and automatic rollback |
-| `agentctl status [--json]` | Queries the running service's local status endpoint (enrollment state, runtime versions, supervised collector health) |
-| `agentctl doctor [--json]` | Runs offline & network diagnostics against PKI CAs, Fleet HTTPS, OpAMP WSS, and OTLP Ingress |
+| `agentctl status [--watch] [--json]` | Live TUI/JSON health summary including `Telemetry` export counters (`delivering`/`failing`/`idle`) and enabled `Exporters` |
+| `agentctl doctor [--json]` | Deep diagnostics against PKI CAs, Fleet HTTPS, OpAMP WSS, OTLP Ingress, Collector self-metrics, and actionable fixes |
+| `agentctl logs [--lines N]` | Prints trailing Agent service logs (`service-debug.log`) |
+| `agentctl version` | Shows `agentctl`, pinned `ar-imms-otelcol`, and `opampsupervisor` versions |
 | `agentctl uninstall [--purge]` | Removes OS service, Agent-owned dependencies, binaries, credentials, and `state.db` |
+
+### Local Loopback Ports
+
+| Port | Owner | Purpose |
+|---|---|---|
+| `127.0.0.1:13133` | `ar-imms-otelcol` (`health_check`) | Collector readiness probe used by `agentctl` and `opampsupervisor` |
+| `127.0.0.1:13134` | `agentctl` OS service (`/v1/status`) | Live Agent health snapshot & environment evidence endpoint |
+| `127.0.0.1:13135` | `ar-imms-otelcol` (`/metrics`) | Loopback-only Prometheus self-telemetry read by `agentctl status` / `doctor` |
+| `:9182` / `:9190` / `:9100` | Managed Exporters | `windows_exporter` (`:9182`), `LibreHardwareMonitor` (`:9190`), `node_exporter` (`:9100`) |
 
 ---
 

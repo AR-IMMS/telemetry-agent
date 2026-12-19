@@ -98,10 +98,12 @@ sudo -E ./agentctl enroll \
 # 3. Install host exporter
 sudo ./agentctl dependency install node-exporter
 
-# 4. Verify health & TLS connectivity
+# 4. Verify live health, telemetry delivery & TLS connectivity
 sudo ./agentctl status
 sudo ./agentctl doctor --json
 ```
+
+> **Interactive Command Center (`v0.2.3+`):** Running `sudo ./agentctl` (or `agentctl.exe` on Windows) with no arguments launches the unified alt-screen Command Center TUI. `agentctl enroll` also auto-detects `fleet-root.crt` from standard cert directories or `state.db` and automatically refreshes the Collector OTLP token on `--re-enroll` without requiring a manual service restart.
 
 ### Windows (`amd64`, Administrator PowerShell)
 
@@ -126,7 +128,7 @@ $env:AR_IMMS_FLEET_INVITATION_TOKEN = "<INVITATION_TOKEN>"
 .\agentctl.exe dependency install windows-exporter
 .\agentctl.exe dependency install libre-hardware-monitor
 
-# 4. Verify health & TLS connectivity
+# 4. Verify live health, telemetry delivery & TLS connectivity
 .\agentctl.exe status
 .\agentctl.exe doctor --json
 ```
@@ -157,5 +159,6 @@ $env:AR_IMMS_FLEET_INVITATION_TOKEN = "<INVITATION_TOKEN>"
 | `doctor` timeout on `:28082` or `:14319` | Ensure Tailscale is active on host and OVH Coolify has `TAILSCALE_BIND_ADDRESS` set |
 | `AwaitingEnrollment` after interrupted run | Run `agentctl enroll --resume` or `--re-enroll` with a fresh invitation |
 | `MISSING_ENV_VARS` during deployment | Set missing variable on host with `agentctl env set <VAR>` and wait ~5s |
-| Deployment `COMPLETED` with `SKIPPED` (`OWNED_BY_MANUAL`) | Re-run `POST /deployments` with `"force_override": true` or bind a Policy |
+| `Telemetry: ✕ failing (0 sent, N failed)` in `status` | Expired/revoked OTLP token or unreachable `:14319` | Run `agentctl enroll --re-enroll` (service refreshes OTLP token automatically within ~5s) or check `otlp-ingress` logs |
+| `Deployment COMPLETED with SKIPPED (OWNED_BY_MANUAL)` | Target agent is owned by `MANUAL` management | Re-run `POST /deployments` with `"force_override": true` or bind a Policy |
 | `otlp-ingress` returns `HTTP 503` | Inspect `otlp-ingress` logs (`credential authority` / `gateway` error) and verify `OTLP_INGRESS_GATEWAY_ORIGIN=http://otel-gateway:4318` |
