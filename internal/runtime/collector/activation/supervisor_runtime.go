@@ -57,7 +57,8 @@ func runManagedSupervisor(ctx context.Context, statePath string, managed opampdo
 		if err != nil {
 			return err
 		}
-		err = runManagedSupervisorOnce(ctx, statePath, credentialReference, managed, collector, fleetRepository, gate)
+		otlpReference := currentOTLPCredentialReference(fleetRepository)
+		err = runManagedSupervisorOnce(ctx, statePath, credentialReference, otlpReference, managed, collector, fleetRepository, gate)
 		if errors.Is(err, errSupervisorCredentialChanged) || errors.Is(err, errSupervisorPausedForUpgrade) {
 			continue
 		}
@@ -71,7 +72,7 @@ func runManagedSupervisor(ctx context.Context, statePath string, managed opampdo
 	}
 }
 
-func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReference string, managed opampdomain.SupervisorContext, collector SupervisorCollectorOptions, fleetRepository fleetenrollment.AttemptRepository, gate *SupervisorUpgradeGate) error {
+func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReference, otlpReference string, managed opampdomain.SupervisorContext, collector SupervisorCollectorOptions, fleetRepository fleetenrollment.AttemptRepository, gate *SupervisorUpgradeGate) error {
 	if !managed.Enabled || strings.TrimSpace(managed.BinaryPath) == "" || strings.TrimSpace(managed.OpAMPServerURL) == "" || strings.TrimSpace(managed.StateDirectory) == "" {
 		return fmt.Errorf("enabled OpAMP Supervisor runtime context is incomplete")
 	}
@@ -87,6 +88,13 @@ func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReferenc
 	if tokenPath == "" {
 		if err := credentials.DeleteSupervisorToken(); err != nil {
 			return err
+		}
+	}
+	if fleetRepository != nil && strings.TrimSpace(statePath) != "" {
+		if refreshedOTLP, otlpErr := PrepareCollectorOTLPToken(statePath, fleetRepository); otlpErr != nil {
+			return fmt.Errorf("re-provision Collector OTLP bearer file: %w", otlpErr)
+		} else if refreshedOTLP != "" {
+			collector.OTLPTokenFile = refreshedOTLP
 		}
 	}
 	localConfigPath := collector.ConfigPath
@@ -145,7 +153,7 @@ func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReferenc
 	credentialChanged := make(chan struct{}, 1)
 	credentialWatchContext, cancelCredentialWatch := context.WithCancel(processContext)
 	defer cancelCredentialWatch()
-	go watchSupervisorCredential(credentialWatchContext, fleetRepository, managed, credentialReference, statePath, initialEnvFingerprint, credentialChanged)
+	go watchSupervisorCredential(credentialWatchContext, fleetRepository, managed, credentialReference, otlpReference, statePath, initialEnvFingerprint, credentialChanged)
 	readinessDone := make(chan error, 1)
 	go func() {
 		readinessDone <- waitForManagedCollectorReadiness(processContext, collector.HealthEndpoint, collector.ReadinessBody, managedSupervisorStartupTimeout)
@@ -245,7 +253,18 @@ func fleetSupervisorCredentialReference(repository fleetenrollment.AttemptReposi
 	return attempt.CredentialRef, nil
 }
 
-func watchSupervisorCredential(ctx context.Context, fleetRepository fleetenrollment.AttemptRepository, supervisor opampdomain.SupervisorContext, initialReference, statePath, initialEnvFingerprint string, changed chan<- struct{}) {
+func currentOTLPCredentialReference(repository fleetenrollment.AttemptRepository) string {
+	if repository == nil {
+		return ""
+	}
+	attempt, err := repository.LoadAttempt()
+	if err != nil || attempt.Status != fleetdomain.AttemptRegistered || attempt.Result == nil || strings.TrimSpace(attempt.Result.OTLPCredentialID) == "" {
+		return ""
+	}
+	return strings.TrimSpace(attempt.OTLPCredentialRef)
+}
+
+func watchSupervisorCredential(ctx context.Context, fleetRepository fleetenrollment.AttemptRepository, supervisor opampdomain.SupervisorContext, initialReference, initialOTLPReference, statePath, initialEnvFingerprint string, changed chan<- struct{}) {
 	ticker := time.NewTicker(managedCredentialPollInterval)
 	defer ticker.Stop()
 	for {
@@ -254,8 +273,9 @@ func watchSupervisorCredential(ctx context.Context, fleetRepository fleetenrollm
 			return
 		case <-ticker.C:
 			current, err := currentSupervisorCredentialReference(fleetRepository, supervisor)
+			currentOTLP := currentOTLPCredentialReference(fleetRepository)
 			envChanged := strings.TrimSpace(statePath) != "" && CollectorEnvFingerprint(statePath) != initialEnvFingerprint
-			if (err == nil && current != initialReference) || envChanged {
+			if (err == nil && current != initialReference) || currentOTLP != initialOTLPReference || envChanged {
 				select {
 				case changed <- struct{}{}:
 				default:

@@ -151,6 +151,11 @@ func runEnrollment(
 		tui.PrintErrorWithHint(stderr, "Fleet enrollment failed", err, "")
 		return 1
 	}
+	if strings.TrimSpace(result.OTLPCredentialID) != "" {
+		if _, otlpErr := agentlifecycle.PrepareCollectorOTLPToken(*statePath, newAgentFleetEnrollmentStore(*statePath)); otlpErr != nil {
+			fmt.Fprintf(stderr, "warning: could not refresh local Collector OTLP token file immediately (%v)\n", otlpErr)
+		}
+	}
 
 	if *provisionSupervisor && strings.TrimSpace(result.OpAMPEndpoint) != "" {
 		provision := deps.provisionFleetSupervisor

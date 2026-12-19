@@ -185,9 +185,10 @@ func safeHealthError(err error) string {
 
 func collectSelfDiagnostics(ctx context.Context, statePath, healthEndpoint string, live *agenthealth.Snapshot) diagnostics.Report {
 	cfg := diagnostics.Config{
-		CollectorHealthURL: healthEndpoint,
-		NATSConfigured:     strings.TrimSpace(os.Getenv(operationsURLEnv)) != "",
-		SignatureEnforced:  strings.TrimSpace(os.Getenv(operationsSignatureSecretRefEnv)) != "",
+		CollectorHealthURL:  healthEndpoint,
+		CollectorMetricsURL: diagnostics.DefaultCollectorMetricsURL,
+		NATSConfigured:      strings.TrimSpace(os.Getenv(operationsURLEnv)) != "",
+		SignatureEnforced:   strings.TrimSpace(os.Getenv(operationsSignatureSecretRefEnv)) != "",
 	}
 	if live != nil && live.EnvironmentEvidence != nil {
 		cfg.AgentID = strings.TrimSpace(live.EnvironmentEvidence.AgentID)
@@ -203,6 +204,11 @@ func collectSelfDiagnostics(ctx context.Context, statePath, healthEndpoint strin
 		cfg.SupervisorConfigPath = st.Supervisor.ConfigurationPath
 		cfg.GatewayEndpoint = st.Collector.GatewayEndpoint
 		cfg.CollectorBinaryPath = st.Collector.BinaryPath
+		for name, dep := range st.Dependencies {
+			if dep.Enabled {
+				cfg.EnabledDependencies = append(cfg.EnabledDependencies, name)
+			}
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		cfg.StateWarning = fmt.Sprintf("could not read local state (%v)", err)
 	}

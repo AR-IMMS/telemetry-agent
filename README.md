@@ -14,6 +14,7 @@ Rather than templating or merging collector YAML locally, `agentctl` acts as a t
 ## Quick Start
 
 > For full OVH / Coolify / Tailscale cloud setup, see the [Cloud Monitoring Onboarding Runbook](docs/local/runbooks/cloud-monitoring-onboarding.md).
+> **Interactive Launcher:** Running `agentctl` (or double-clicking `agentctl.exe`) with no arguments on an interactive terminal opens the **Command Center TUI** (`Live Status & Watch`, `Enroll / Re-enroll`, `Install`, `Exporters`, `Doctor`, `Logs`, `Uninstall`). All subcommands below also remain directly scriptable.
 
 ### Windows (`amd64` — Administrator PowerShell)
 
@@ -110,9 +111,9 @@ flowchart LR
 
 ## Core Capabilities
 
-- **Control-Plane First (`v0.2`):** Zero local pipeline compilation or YAML merging. `fleet-manager` authors and delivers collector pipelines via OpAMP `$REMOTE_CONFIG`; local `configs/fleet/otel-minimal.yaml` and `otel-fallback.yaml` define only `health_check` (`127.0.0.1:13133`) and `bearertokenauth/otlp` (`nop` fallback).
+- **Control-Plane First (`v0.2`):** Zero local pipeline compilation or YAML merging. `fleet-manager` authors and delivers collector pipelines via OpAMP `$REMOTE_CONFIG`; local `configs/fleet/otel-minimal.yaml` and `otel-fallback.yaml` define only `health_check` (`127.0.0.1:13133`), `bearertokenauth/otlp`, and loopback Collector self-telemetry (`127.0.0.1:13135/metrics`) so `agentctl status` / `doctor` report live telemetry collection & delivery counters.
 - **Dual-Binary Workspace:** Builds both the host agent CLI/service (`cmd/agentctl`) and the authenticating OTLP HTTP/protobuf/JSON edge proxy (`cmd/otlp-ingress`).
-- **OS-Protected Vaults & Zero-Revision Secrets:** Fleet & OTLP credentials use Windows DPAPI (`CRYPTPROTECT_LOCAL_MACHINE` + restricted SDDL) or Linux `0700`/`0600` (`O_NOFOLLOW` + UID checks). Per-host secrets managed via `agentctl env set` are persisted in `collector.env` (ACL-verified fail-closed), auto-reloaded by the 5s watcher, and advertised only by key names (`arimms.env_keys`).
+- **OS-Protected Vaults & Zero-Revision Secrets:** Fleet & OTLP credentials use Windows DPAPI (`CRYPTPROTECT_LOCAL_MACHINE` + restricted SDDL) or Linux `0700`/`0600` (`O_NOFOLLOW` + UID checks). Both OpAMP and OTLP bearer files are automatically re-provisioned on `--re-enroll` or credential rotation by the 5s watcher without requiring a manual OS service restart. Per-host secrets managed via `agentctl env set` are persisted in `collector.env` (ACL-verified fail-closed), auto-reloaded by the 5s watcher, and advertised only by key names (`arimms.env_keys`).
 - **Mode B Remote Collector Upgrade:** `agentctl collector run` polls `GET /v1/agents/self/desired-package`, pauses `opampsupervisor` via `SupervisorUpgradeGate`, verifies SHA-256 digests, performs an atomic single-`.bak` binary swap of `ar-imms-otelcol`, monitors collector health for `30s`, and rolls back automatically on crash. Operators can also trigger manual updates with `agentctl upgrade`.
 - **Managed OS Exporters (`PendingTeardown` Gate):** Safely installs, inspects, disables, and tears down only Agent-owned `windows-exporter` (`0.31.8`), `libre-hardware-monitor` (`0.9.6`), and `node-exporter` (`1.12.1`) resources once the collector generation removes their scrape jobs.
 - **Typed Whitelist NATS Host Operations:** Consumes JetStream `FLEET_COMMANDS`, verifies HMAC-SHA256 envelopes, enforces strict JSON (`DisallowUnknownFields`), and dispatches only registered handlers (`agent.diagnostics`, `dependency.inspect`, `dependency.restart`, `container.inspect`, opt-in `container.restart`) — zero arbitrary shell execution.

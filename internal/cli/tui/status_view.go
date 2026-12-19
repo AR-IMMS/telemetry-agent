@@ -141,6 +141,10 @@ func (m StatusViewModel) View() string {
 	b.WriteString(kvRow("Environment", styleValue.Render(emptyDash(m.Report.Environment))))
 	b.WriteString(kvRow("Fleet Endpoint", formatStyledProbe(m.Report.Fleet, maxVal)))
 	b.WriteString(kvRow("OTLP Gateway", formatStyledProbe(m.Report.Gateway, maxVal)))
+	if m.Report.Telemetry.State != "" {
+		b.WriteString(kvRow("Telemetry", formatStyledTelemetry(m.Report.Telemetry, maxVal)))
+	}
+	b.WriteString(kvRow("Exporters", formatStyledDependencies(m.Report.Dependencies, maxVal)))
 	b.WriteString(kvRow("TLS Trust", formatStyledCert(m.Report.Certificate, m.Report.ServerCA, maxVal)))
 	if m.Report.Supervisor.ConfigHash != "" {
 		b.WriteString(kvRow("Effective Hash", styleDim.Render(m.Report.Supervisor.ConfigHash)))
@@ -153,18 +157,7 @@ func (m StatusViewModel) View() string {
 		b.WriteString("\n")
 		b.WriteString(styleSection.Render("Doctor Evidence"))
 		b.WriteString("\n")
-		if m.LiveHealth == nil {
-			b.WriteString(kvRow("Live Endpoint", styleErr.Render("✕ unavailable (service stopped or unreachable)")))
-		} else {
-			b.WriteString(kvRow("Overall Health", formatHealthState(string(m.LiveHealth.Status), "")))
-			for _, comp := range m.LiveHealth.Assessment.Components {
-				if isPrunedComponent(comp.Component) {
-					continue
-				}
-				reason := humanizeReason(comp.ReasonCode)
-				b.WriteString(kvRow(formatComponentName(comp.Component), formatHealthState(string(comp.State), truncateMiddle(reason, maxVal-16))))
-			}
-		}
+		renderDoctorEvidence(&b, m.Report, m.LiveHealth, maxVal)
 		if tips := DoctorRemediations(m.Report, m.LiveHealth); len(tips) > 0 {
 			b.WriteString("\n")
 			b.WriteString(styleSection.Render("Suggested Fixes"))
@@ -188,6 +181,9 @@ func (m StatusViewModel) View() string {
 
 func (m StatusViewModel) renderTopBadge() string {
 	if m.Report.Fleet.Reachable {
+		if m.Report.Telemetry.State == "failing" {
+			return styleBadgeWarn.Render("FLEET CONNECTED • DELIVERY FAILING")
+		}
 		return styleBadgeOK.Render("FLEET CONNECTED")
 	}
 	if m.Report.StateWarning != "" {
@@ -249,6 +245,12 @@ func WritePlainStatus(w io.Writer, report diagnostics.Report, live *agenthealth.
 	fmt.Fprintf(w, "Certificate: %s\n", formatCert(report.Certificate))
 	fmt.Fprintf(w, "Effective Config Hash: %s\n", emptyDash(report.Supervisor.ConfigHash))
 	fmt.Fprintf(w, "OTLP Gateway: %s\n", formatProbe(report.Gateway))
+	if report.Telemetry.State != "" {
+		fmt.Fprintf(w, "Telemetry: %s (%s)\n", report.Telemetry.State, emptyDash(report.Telemetry.Detail))
+	}
+	if len(report.Dependencies.Enabled) > 0 {
+		fmt.Fprintf(w, "Exporters: %s\n", strings.Join(report.Dependencies.Enabled, ", "))
+	}
 	fmt.Fprintf(w, "Supervisor Binary: %t (%s)\n", report.Supervisor.BinaryPresent, emptyDash(report.Supervisor.BinaryPath))
 	fmt.Fprintf(w, "Collector Binary: %t (%s)\n", report.Collector.BinaryPresent, emptyDash(report.Collector.BinaryPath))
 	fmt.Fprintf(w, "Operations: %s\n", emptyDash(report.Operations.Detail))

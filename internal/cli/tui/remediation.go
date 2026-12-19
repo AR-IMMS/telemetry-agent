@@ -25,6 +25,12 @@ func DoctorRemediations(report diagnostics.Report, live *agenthealth.Snapshot) [
 	if report.Gateway.Endpoint != "" && !report.Gateway.Reachable {
 		tips = append(tips, "OTLP Gateway unreachable; check firewall/endpoint and --otlp-ca-file.")
 	}
+	switch report.Telemetry.State {
+	case "failing":
+		tips = append(tips, "Telemetry export is failing; run 'agentctl logs' or re-enroll with 'agentctl enroll --re-enroll' to refresh OTLP credentials.")
+	case "idle":
+		tips = append(tips, "No telemetry exported yet; deploy a configuration revision to this Agent in Fleet.")
+	}
 	if report.Certificate.Expired || (report.ServerCA != nil && report.ServerCA.Expired) {
 		tips = append(tips, "TLS certificate expired; re-enroll or refresh the CA bundle.")
 	}
