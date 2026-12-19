@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -45,8 +47,8 @@ func runEnrollment(
 		fmt.Fprintln(stderr, "\nOptions:")
 		flags.PrintDefaults()
 		fmt.Fprintln(stderr, "\nExamples:")
-		fmt.Fprintln(stderr, "  agentctl enroll  # interactive guided wizard")
-		fmt.Fprintln(stderr, "  agentctl enroll --fleet-origin https://fleet.example.com:28081 --fleet-ca-file /etc/ar-imms/fleet-root.crt --provision-supervisor")
+		fmt.Fprintln(stderr, "  agentctl enroll  # interactive guided wizard (auto-detects fleet-root.crt & prior state)")
+		fmt.Fprintln(stderr, "  agentctl enroll --fleet-origin https://fleet.example.com:28081 --provision-supervisor")
 		fmt.Fprintln(stderr, "  agentctl enroll --resume     # recover interrupted enrollment")
 		fmt.Fprintln(stderr, "  agentctl enroll --re-enroll  # replace revoked/expired credentials")
 	}
@@ -70,12 +72,32 @@ func runEnrollment(
 	if *resume && *reEnroll {
 		return usageError(stderr, flags, "--resume cannot be combined with --re-enroll")
 	}
+	reEnrollExplicit := false
+	provisionExplicit := false
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "re-enroll":
+			reEnrollExplicit = true
+		case "provision-supervisor":
+			provisionExplicit = true
+		}
+	})
+	if strings.TrimSpace(*fleetCAFile) == "" {
+		*fleetCAFile = resolveDefaultFleetCAFile(*statePath)
+	}
 	var wizardToken string
 	var wizardEnv string
 	var wizardHostTags map[string]string
 	if !*resume && strings.TrimSpace(*fleetOrigin) == "" {
 		if tui.IsInteractiveTTY(stdout) {
-			wizardResult, wizardErr := tui.RunEnrollWizard(os.Stdin, stdout)
+			defaults := loadEnrollWizardDefaults(*statePath, *fleetCAFile)
+			if reEnrollExplicit {
+				defaults.ReEnroll = *reEnroll
+			}
+			if provisionExplicit {
+				defaults.ProvisionSupervisor = *provisionSupervisor
+			}
+			wizardResult, wizardErr := tui.RunEnrollWizardWithDefaults(os.Stdin, stdout, defaults)
 			if wizardErr != nil {
 				fmt.Fprintf(stderr, "Fleet enrollment wizard cancelled: %v\n", wizardErr)
 				return 1
@@ -84,6 +106,12 @@ func runEnrollment(
 			wizardToken = wizardResult.InvitationToken
 			if strings.TrimSpace(*fleetCAFile) == "" && wizardResult.FleetCAFile != "" {
 				*fleetCAFile = wizardResult.FleetCAFile
+			}
+			if !reEnrollExplicit {
+				*reEnroll = wizardResult.ReEnroll
+			}
+			if !provisionExplicit {
+				*provisionSupervisor = wizardResult.ProvisionSupervisor
 			}
 			wizardEnv = wizardResult.Environment
 			wizardHostTags = wizardResult.HostTags
@@ -301,4 +329,56 @@ func restartEnrolledService(
 	if restarted {
 		fmt.Fprintf(stdout, "Restarted Agent service (%s) to apply Fleet Supervisor provisioning.\n", serviceName)
 	}
+}
+
+func resolveDefaultFleetCAFile(statePath string) string {
+	var candidates []string
+	if state, err := newAgentStateStore(statePath).Load(); err == nil {
+		if ca := strings.TrimSpace(state.Supervisor.ServerCAFile); ca != "" {
+			candidates = append(candidates, ca)
+		}
+		if otlpCA := strings.TrimSpace(state.Collector.OTLPCAFile); otlpCA != "" {
+			candidates = append(candidates, filepath.Join(filepath.Dir(otlpCA), "fleet-root.crt"))
+		}
+	}
+	if runtime.GOOS == "windows" {
+		programData := strings.TrimSpace(os.Getenv("ProgramData"))
+		if programData == "" {
+			programData = `C:\ProgramData`
+		}
+		candidates = append(candidates,
+			filepath.Join(programData, "ar-imms", "certs", "fleet-root.crt"),
+			filepath.Join(programData, "AR-IMMS", "certs", "fleet-root.crt"),
+		)
+	} else {
+		candidates = append(candidates,
+			"/etc/ar-imms/certs/fleet-root.crt",
+			"/etc/ar-imms/fleet-root.crt",
+		)
+	}
+	for _, candidate := range candidates {
+		info, err := os.Stat(candidate)
+		if err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func loadEnrollWizardDefaults(statePath, resolvedCAFile string) tui.EnrollWizardDefaults {
+	defaults := tui.EnrollWizardDefaults{
+		ProvisionSupervisor: true,
+		DetectedCAFile:      strings.TrimSpace(resolvedCAFile),
+	}
+	if attempt, err := newAgentFleetEnrollmentStore(statePath).LoadAttempt(); err == nil {
+		defaults.FleetOrigin = strings.TrimSpace(attempt.Origin)
+		if attempt.Status == domain.AttemptRegistered && attempt.Result != nil {
+			defaults.ReEnroll = true
+		}
+	}
+	if state, err := newAgentStateStore(statePath).Load(); err == nil {
+		defaults.Environment = strings.TrimSpace(state.Supervisor.Environment)
+		defaults.HostTags = state.Supervisor.HostTags
+	}
+	return defaults
 }
