@@ -72,13 +72,17 @@ func TestEnrollWizardModelCollectsAndMasksInputs(t *testing.T) {
 	if strings.Contains(m.View(), "secret-token-123") {
 		t.Fatalf("invitation token must be masked in View()")
 	}
-	sendKey(tea.KeyDown)
-	typeText("/etc/ar-imms/ca.pem")
-	// Navigate back up with Up arrow, then back down with Down arrow.
+	sendKey(tea.KeyDown) // focus Re-enroll toggle (default false)
+	sendKey(tea.KeySpace)
+	sendKey(tea.KeyDown) // focus Provision & restart Supervisor toggle (default true)
+	sendKey(tea.KeySpace)
+	// Navigate back up with Up arrow to Token (field 1), then back down to Environment (field 4).
+	sendKey(tea.KeyUp)
 	sendKey(tea.KeyUp)
 	if m.form.focus != 1 {
 		t.Fatalf("Up arrow focus = %d, want 1", m.form.focus)
 	}
+	sendKey(tea.KeyDown)
 	sendKey(tea.KeyDown)
 	sendKey(tea.KeyDown)
 	typeText("wrong")
@@ -99,7 +103,8 @@ func TestEnrollWizardModelCollectsAndMasksInputs(t *testing.T) {
 	res := m.Result()
 	if res.FleetOrigin != "https://fleet.example.com" ||
 		res.InvitationToken != "secret-token-123" ||
-		res.FleetCAFile != "/etc/ar-imms/ca.pem" ||
+		!res.ReEnroll ||
+		res.ProvisionSupervisor ||
 		res.Environment != "staging" ||
 		res.HostTags["rack"] != "r2" {
 		t.Fatalf("unexpected wizard result: %+v", res)
@@ -255,6 +260,15 @@ func TestEnrollWizardModelPasteAndCtrlVMasksToken(t *testing.T) {
 		t.Fatalf("expected errMsg='clipboard unavailable' at focus 1, got focus=%d err=%q", m.form.focus, m.form.errMsg)
 	}
 
+	// Ctrl+V on a toggle field is a no-op and does not error or flip state.
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m = next.(EnrollWizardModel)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlV})
+	m = next.(EnrollWizardModel)
+	if m.form.focus != 2 || m.form.boolValue(2) {
+		t.Fatalf("Ctrl+V on toggle must be a no-op: focus=%d checked=%t", m.form.focus, m.form.boolValue(2))
+	}
+
 	// Ctrl+V on Submit button is a no-op and does not submit.
 	for m.form.focus < len(m.form.fields) {
 		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
@@ -264,6 +278,48 @@ func TestEnrollWizardModelPasteAndCtrlVMasksToken(t *testing.T) {
 	m = next.(EnrollWizardModel)
 	if m.form.completed {
 		t.Fatal("Ctrl+V on Submit button must not submit form")
+	}
+}
+
+func TestEnrollWizardModelWithDefaultsPrefillsAndFocusesToken(t *testing.T) {
+	m := NewEnrollWizardModelWithDefaults(EnrollWizardDefaults{
+		FleetOrigin:         "https://fleet.example.com:28081",
+		Environment:         "prod",
+		HostTags:            map[string]string{"role": "db", "rack": "r1"},
+		ReEnroll:            true,
+		ProvisionSupervisor: true,
+		DetectedCAFile:      "/etc/ar-imms/certs/fleet-root.crt",
+	})
+	if m.form.focus != 1 {
+		t.Fatalf("initial focus = %d, want 1 (Invitation Token)", m.form.focus)
+	}
+	view := m.View()
+	if !strings.Contains(view, "TLS Trust: auto-detected (fleet-root.crt)") {
+		t.Fatalf("expected auto-detected CA subtitle in View():\n%s", view)
+	}
+	if !strings.Contains(view, "[x]") {
+		t.Fatalf("expected checked toggle indicator in View():\n%s", view)
+	}
+	for _, r := range "arimms_inv_prefill" {
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = next.(EnrollWizardModel)
+	}
+	for range 6 {
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		m = next.(EnrollWizardModel)
+	}
+	if !m.form.completed {
+		t.Fatalf("expected completed form after 6 Enters, focus=%d err=%q", m.form.focus, m.form.errMsg)
+	}
+	res := m.Result()
+	if res.FleetOrigin != "https://fleet.example.com:28081" ||
+		res.InvitationToken != "arimms_inv_prefill" ||
+		!res.ReEnroll ||
+		!res.ProvisionSupervisor ||
+		res.Environment != "prod" ||
+		res.HostTags["rack"] != "r1" ||
+		res.HostTags["role"] != "db" {
+		t.Fatalf("unexpected prefilled wizard result: %+v", res)
 	}
 }
 
@@ -323,7 +379,7 @@ func TestWizardProgramBracketedPasteEndToEnd(t *testing.T) {
 		_, _ = io.WriteString(inW, "\x1b[200~https://fleet.example.com\r\n\x1b[201~")
 		_, _ = io.WriteString(inW, "\r")
 		_, _ = io.WriteString(inW, "\x1b[200~arimms_inv_e2e_token\n\x1b[201~")
-		_, _ = io.WriteString(inW, "\r\r\r\r\r")
+		_, _ = io.WriteString(inW, "\r\r\r\r\r\r")
 	}()
 
 	select {

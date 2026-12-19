@@ -10,20 +10,25 @@ import (
 var readClipboard = clipboardText
 
 type formField struct {
-	label        string
-	placeholder  string
-	defaultValue string
-	required     bool
-	masked       bool
+	label          string
+	placeholder    string
+	defaultValue   string
+	initialValue   string
+	required       bool
+	masked         bool
+	isToggle       bool
+	defaultChecked bool
 }
 
 type formModel struct {
 	title       string
+	subtitle    string
 	submitLabel string
 	fields      []formField
 	inputs      [][]rune
 	cursors     []int
-	focus       int // 0..len(fields)-1 = text fields, len(fields) = Submit button
+	checked     []bool
+	focus       int // 0..len(fields)-1 = fields, len(fields) = Submit button
 	width       int
 	errMsg      string
 	completed   bool
@@ -31,12 +36,24 @@ type formModel struct {
 }
 
 func newFormModel(title, submitLabel string, fields []formField) formModel {
+	inputs := make([][]rune, len(fields))
+	cursors := make([]int, len(fields))
+	checked := make([]bool, len(fields))
+	for i, f := range fields {
+		if f.isToggle {
+			checked[i] = f.defaultChecked
+		} else if f.initialValue != "" {
+			inputs[i] = []rune(f.initialValue)
+			cursors[i] = len(inputs[i])
+		}
+	}
 	return formModel{
 		title:       title,
 		submitLabel: submitLabel,
 		fields:      fields,
-		inputs:      make([][]rune, len(fields)),
-		cursors:     make([]int, len(fields)),
+		inputs:      inputs,
+		cursors:     cursors,
+		checked:     checked,
 		width:       defaultCardWidth,
 	}
 }
@@ -49,6 +66,9 @@ func (m *formModel) update(msg tea.Msg) tea.Cmd {
 		}
 	case tea.KeyMsg:
 		if msg.Type == tea.KeyCtrlV && m.focus < len(m.fields) {
+			if m.fields[m.focus].isToggle {
+				return nil
+			}
 			text, err := readClipboard()
 			if err != nil {
 				m.errMsg = err.Error()
@@ -85,6 +105,10 @@ func (m *formModel) update(msg tea.Msg) tea.Cmd {
 		if m.focus >= len(m.fields) {
 			return nil
 		}
+		if m.fields[m.focus].isToggle {
+			m.handleToggleKey(msg)
+			return nil
+		}
 		m.handleEditKey(msg)
 	}
 	return nil
@@ -94,7 +118,7 @@ func (m *formModel) validateAndSubmit() tea.Cmd {
 	var missing []string
 	firstMissing := -1
 	for i, f := range m.fields {
-		if f.required && strings.TrimSpace(string(m.inputs[i])) == "" {
+		if !f.isToggle && f.required && strings.TrimSpace(string(m.inputs[i])) == "" {
 			missing = append(missing, f.label)
 			if firstMissing < 0 {
 				firstMissing = i
@@ -109,6 +133,20 @@ func (m *formModel) validateAndSubmit() tea.Cmd {
 	m.errMsg = ""
 	m.completed = true
 	return tea.Quit
+}
+
+func (m *formModel) handleToggleKey(msg tea.KeyMsg) {
+	idx := m.focus
+	switch msg.Type {
+	case tea.KeySpace, tea.KeyLeft, tea.KeyRight:
+		m.checked[idx] = !m.checked[idx]
+		m.errMsg = ""
+	case tea.KeyRunes:
+		if len(msg.Runes) == 1 && (msg.Runes[0] == 'x' || msg.Runes[0] == 'X') {
+			m.checked[idx] = !m.checked[idx]
+			m.errMsg = ""
+		}
+	}
 }
 
 func (m *formModel) handleEditKey(msg tea.KeyMsg) {
@@ -178,9 +216,20 @@ func (m formModel) value(idx int) string {
 	return val
 }
 
+func (m formModel) boolValue(idx int) bool {
+	if idx < 0 || idx >= len(m.checked) {
+		return false
+	}
+	return m.checked[idx]
+}
+
 func (m formModel) view() string {
 	labelWidth := 0
+	hasToggle := false
 	for _, f := range m.fields {
+		if f.isToggle {
+			hasToggle = true
+		}
 		w := len(f.label)
 		if f.required {
 			w += 2 // " *"
@@ -192,7 +241,12 @@ func (m formModel) view() string {
 
 	var b strings.Builder
 	b.WriteString(styleHeader.Render(" " + m.title + " "))
-	b.WriteString("\n\n")
+	b.WriteString("\n")
+	if m.subtitle != "" {
+		b.WriteString(styleHint.Render(m.subtitle))
+		b.WriteString("\n")
+	}
+	b.WriteString("\n")
 
 	for i, f := range m.fields {
 		prefix := "  "
@@ -226,7 +280,17 @@ func (m formModel) view() string {
 		}
 
 		var display string
-		if i == m.focus {
+		if f.isToggle {
+			box := styleDim.Render("[ ]")
+			if m.checked[i] {
+				box = styleOK.Render("[x]")
+			}
+			if f.placeholder != "" {
+				display = box + " " + styleHint.Render(f.placeholder)
+			} else {
+				display = box
+			}
+		} else if i == m.focus {
 			shown := raw
 			if f.masked {
 				shown = []rune(strings.Repeat("*", len(raw)))
@@ -266,7 +330,11 @@ func (m formModel) view() string {
 		b.WriteString("\n" + styleBadgeErr.Render(" "+m.errMsg+" ") + "\n")
 	}
 
-	b.WriteString("\n" + styleErr.Render("*") + styleHint.Render(" required  •  ↑/↓: move  •  enter: next/submit  •  ←/→/ctrl+u: edit  •  esc: cancel"))
+	toggleHint := ""
+	if hasToggle {
+		toggleHint = "  •  space: toggle"
+	}
+	b.WriteString("\n" + styleErr.Render("*") + styleHint.Render(" required  •  ↑/↓: move  •  enter: next/submit"+toggleHint+"  •  ←/→/ctrl+u: edit  •  esc: cancel"))
 	return styleCard.MaxWidth(clampWidth(m.width)).Render(b.String()) + "\n"
 }
 
