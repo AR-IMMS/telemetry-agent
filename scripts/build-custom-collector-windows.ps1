@@ -1,3 +1,7 @@
+param(
+    [string]$Version = ''
+)
+
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = [System.IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
@@ -5,7 +9,17 @@ $collectorDir = Join-Path $repoRoot 'packaging\collector'
 $componentsDir = Join-Path $collectorDir 'components'
 $buildDir = Join-Path $collectorDir '_build'
 $distDir = Join-Path $collectorDir 'dist'
-$archiveName = 'ar-imms-otelcol_0.1.0_windows_amd64.tar.gz'
+$builderConfigPath = Join-Path $collectorDir 'builder-config.yaml'
+
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $builderConfigText = Get-Content -LiteralPath $builderConfigPath -Raw
+    if ($builderConfigText -notmatch '(?m)^\s*version:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$') {
+        throw "Unable to parse dist.version from $builderConfigPath"
+    }
+    $Version = $Matches[1]
+}
+
+$archiveName = "ar-imms-otelcol_${Version}_windows_amd64.tar.gz"
 $archivePath = Join-Path $distDir $archiveName
 $checksumPath = "$archivePath.sha256"
 
@@ -59,15 +73,17 @@ try {
     }
 
     $versionOutput = (& $exePath --version) -join "`n"
-    if ($LASTEXITCODE -ne 0 -or $versionOutput -notmatch 'version 0\.1\.0') {
+    $escapedVersion = [regex]::Escape($Version)
+    if ($LASTEXITCODE -ne 0 -or $versionOutput -notmatch "version $escapedVersion") {
         throw "Unexpected collector version output: $versionOutput"
     }
 
     $componentsOutput = (& $exePath components) -join "`n"
     if ($LASTEXITCODE -ne 0 -or
+        $componentsOutput -notmatch 'mongodb' -or
         $componentsOutput -notmatch 'arimmsdiagnostics' -or
         $componentsOutput -notmatch 'arimmssnapshotextension') {
-        throw 'Built collector binary is missing required custom AR-IMMS extensions.'
+        throw 'Built collector binary is missing required mongodb or custom AR-IMMS components.'
     }
 
     & $exePath validate --config=smoke.yaml

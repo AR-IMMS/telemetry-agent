@@ -9,32 +9,48 @@ import tarfile
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
-TARGETS = {
-    "linux": {
-        "archive": "ar-imms-otelcol_0.1.0_linux_amd64.tar.gz",
-        "binary": "ar-imms-otelcol",
-        "magic": b"\x7fELF",
-        "magic_label": "Linux ELF",
-        "pin": ROOT / "internal/runtime/provisioning/linux_collector_release.json",
-    },
-    "windows": {
-        "archive": "ar-imms-otelcol_0.1.0_windows_amd64.tar.gz",
-        "binary": "ar-imms-otelcol.exe",
-        "magic": b"MZ",
-        "magic_label": "Windows PE",
-        "pin": ROOT / "internal/runtime/provisioning/windows_collector_release.json",
-    },
-}
+BUILDER_CONFIG = ROOT / "packaging/collector/builder-config.yaml"
+
+
+def read_builder_version() -> str:
+    content = BUILDER_CONFIG.read_text(encoding="utf-8")
+    match = re.search(r"(?m)^\s*version:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$", content)
+    if not match:
+        raise ValueError(f"Unable to parse dist.version from {BUILDER_CONFIG}")
+    return match.group(1)
+
+
+def build_targets(version: str) -> dict:
+    return {
+        "linux": {
+            "archive": f"ar-imms-otelcol_{version}_linux_amd64.tar.gz",
+            "binary": "ar-imms-otelcol",
+            "magic": b"\x7fELF",
+            "magic_label": "Linux ELF",
+            "pin": ROOT / "internal/runtime/provisioning/linux_collector_release.json",
+        },
+        "windows": {
+            "archive": f"ar-imms-otelcol_{version}_windows_amd64.tar.gz",
+            "binary": "ar-imms-otelcol.exe",
+            "magic": b"MZ",
+            "magic_label": "Windows PE",
+            "pin": ROOT / "internal/runtime/provisioning/windows_collector_release.json",
+        },
+    }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("url", help="Immutable HTTPS release asset URL accessible to Agents and CI")
-    parser.add_argument("--os", choices=sorted(TARGETS), default="linux", help="Target OS release pin to update")
+    parser.add_argument("--os", choices=["linux", "windows"], default="linux", help="Target OS release pin to update")
+    parser.add_argument("--version", default=None, help="Collector release version (defaults to dist.version in builder-config.yaml)")
     args = parser.parse_args()
 
-    target = TARGETS[args.os]
+    version = args.version or read_builder_version()
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        parser.error(f"Invalid version {version!r}; expected X.Y.Z")
+    target = build_targets(version)[args.os]
     expected_archive = target["archive"]
     expected_binary = target["binary"]
     expected_magic = target["magic"]
@@ -64,7 +80,7 @@ def main():
         binary = tar.extractfile(members[0])
         if binary is None or binary.read(len(expected_magic)) != expected_magic:
             parser.error(f"Expected a {target['magic_label']} binary")
-    pin = {"version": "0.1.0", "url": args.url, "archive_sha256": actual,
+    pin = {"version": version, "url": args.url, "archive_sha256": actual,
            "archive_size_bytes": archive.stat().st_size}
     pin_path.write_text(json.dumps(pin, indent=2) + "\n", encoding="utf-8")
     print(f"Pinned {actual} in {pin_path.relative_to(ROOT)}; review and commit the pin.")
