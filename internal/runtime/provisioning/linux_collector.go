@@ -12,7 +12,7 @@ import (
 
 // PinnedCollectorVersion is the single source of truth for the pinned custom
 // ar-imms-otelcol release version installed by provisioning on all platforms.
-const PinnedCollectorVersion = "0.2.0"
+const PinnedCollectorVersion = "0.2.2"
 
 // This is installation release metadata, not a runtime capability manifest.
 //

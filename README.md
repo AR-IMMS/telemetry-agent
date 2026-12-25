@@ -3,7 +3,7 @@
 [![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)](go.mod)
 [![Platforms](https://img.shields.io/badge/OS-Windows%20%7C%20Linux%20(amd64%2Farm64)-4B5563)](#supported-platforms--pinned-runtime)
 [![OpAMP Supervisor](https://img.shields.io/badge/OpAMP%20Supervisor-v0.165.0-2563EB)](internal/runtime/provisioning/supervisor_artifact.go)
-[![Collector](https://img.shields.io/badge/ar--imms--otelcol-0.2.0%20%2F%200.2.1-059669)](packaging/collector/builder-config.yaml)
+[![Collector](https://img.shields.io/badge/ar--imms--otelcol-0.2.2-059669)](packaging/collector/builder-config.yaml)
 
 Cross-platform Go telemetry agent, authenticated OTLP edge ingress, and fleet supervisor runtime for the **AR-IMMS** data-center infrastructure monitoring platform.
 
@@ -147,7 +147,7 @@ telemetry-agent/
 │   ├── platform/                 # Shared primitives: atomicfs, filelock, events, SQLite pragmas/migrations
 │   └── testsupport/              # In-process mockfleet & deterministic SQLite fixtures
 ├── configs/fleet/                # Embedded otel-minimal.yaml, otel-fallback.yaml, reference otel.yaml
-├── packaging/collector/          # Custom OCB builder-config.yaml (`ar-imms-otelcol 0.2.1`) + `arimms_*` Go components
+├── packaging/collector/          # Custom OCB builder-config.yaml (`ar-imms-otelcol 0.2.2`) + `arimms_*` Go components
 ├── scripts/
 │   ├── install/                  # 1-line bootstrap scripts (install.sh, install.ps1)
 │   ├── check-architecture.ps1    # Automated CI architectural boundary, doc.go, and 450-LOC gate
@@ -205,8 +205,8 @@ The codebase follows a **Bounded-Context Hexagonal Architecture** verified autom
 
 | Target | `agentctl` | `opampsupervisor` | `ar-imms-otelcol` |
 |---|---|---|---|
-| `windows/amd64` | Supported (LocalSystem SCM) | `v0.165.0` (pinned SHA-256) | `0.2.0` pinned / `0.2.1` Mode B release |
-| `linux/amd64` | Supported (`arimms-agent` systemd) | `v0.165.0` (pinned SHA-256) | `0.2.0` pinned / `0.2.1` Mode B release |
+| `windows/amd64` | Supported (LocalSystem SCM) | `v0.165.0` (pinned SHA-256) | `0.2.2` pinned (includes `mongodbreceiver`) |
+| `linux/amd64` | Supported (`arimms-agent` systemd) | `v0.165.0` (pinned SHA-256) | `0.2.2` pinned (includes `mongodbreceiver`) |
 | `linux/arm64` | Supported (`arimms-agent` systemd) | `v0.165.0` (pinned SHA-256) | Env-pinned via `AR_IMMS_COLLECTOR_ARM64_SHA256` |
 
 ---
