@@ -57,9 +57,27 @@ try {
         $env:GOARCH = 'amd64'
         $env:CGO_ENABLED = '0'
 
-        & $builderBin --config=builder-config.yaml
+        & $builderBin --config=builder-config.yaml --skip-compilation
         if ($LASTEXITCODE -ne 0) {
-            throw 'builder failed for windows/amd64.'
+            throw 'builder --skip-compilation failed for windows/amd64.'
+        }
+
+        Push-Location $buildDir
+        try {
+            & go get golang.org/x/net@v0.64.0
+            if ($LASTEXITCODE -ne 0) {
+                throw 'go get golang.org/x/net@v0.64.0 failed in _build.'
+            }
+            & go mod tidy
+            if ($LASTEXITCODE -ne 0) {
+                throw 'go mod tidy failed in _build.'
+            }
+            & go build -trimpath -tags grpcnotrace -ldflags="-s -w" -o ar-imms-otelcol.exe .
+            if ($LASTEXITCODE -ne 0) {
+                throw 'go build failed for windows/amd64.'
+            }
+        } finally {
+            Pop-Location
         }
     } finally {
         $env:GOOS = $prevGOOS
@@ -81,8 +99,10 @@ try {
     $componentsOutput = (& $exePath components) -join "`n"
     if ($LASTEXITCODE -ne 0 -or
         $componentsOutput -notmatch 'mongodb' -or
-        $componentsOutput -notmatch 'arimmsdiagnostics' -or
-        $componentsOutput -notmatch 'arimmssnapshotextension') {
+        $componentsOutput -notmatch 'arimms_diagnostics' -or
+        $componentsOutput -notmatch 'arimms_snapshot' -or
+        $componentsOutput -notmatch 'arimms_preview_in' -or
+        $componentsOutput -notmatch 'arimms_preview_out') {
         throw 'Built collector binary is missing required mongodb or custom AR-IMMS components.'
     }
 

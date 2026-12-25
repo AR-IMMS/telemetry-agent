@@ -10,7 +10,9 @@ import (
 	"strings"
 )
 
-const linuxCollectorVersion = "0.2.0"
+// PinnedCollectorVersion is the single source of truth for the pinned custom
+// ar-imms-otelcol release version installed by provisioning on all platforms.
+const PinnedCollectorVersion = "0.2.0"
 
 // This is installation release metadata, not a runtime capability manifest.
 //
@@ -36,15 +38,15 @@ func selectLinuxCollector(architecture string) (Artifact, error) {
 	}
 	switch architecture {
 	case "amd64":
-		archive := fmt.Sprintf("ar-imms-otelcol_%s_linux_amd64.tar.gz", linuxCollectorVersion)
+		archive := fmt.Sprintf("ar-imms-otelcol_%s_linux_amd64.tar.gz", PinnedCollectorVersion)
 		u, err := url.Parse(pin.URL)
-		if err != nil || !isAllowedArtifactURL(u) || u.RawQuery != "" || u.Fragment != "" || !strings.HasSuffix(u.Path, "/"+archive) || pin.Version != linuxCollectorVersion || pin.Size <= 0 || pin.Size > maxArtifactBytes || validateExpectedSHA256(pin.SHA256) != nil {
+		if err != nil || !isAllowedArtifactURL(u) || u.RawQuery != "" || u.Fragment != "" || !strings.HasSuffix(u.Path, "/"+archive) || pin.Version != PinnedCollectorVersion || pin.Size <= 0 || pin.Size > maxArtifactBytes || validateExpectedSHA256(pin.SHA256) != nil {
 			return Artifact{}, fmt.Errorf("Linux custom Collector release is not pinned; build, verify and pin the release archive before installing")
 		}
 		return Artifact{Version: pin.Version, OS: "linux", Architecture: "amd64", URL: pin.URL, ArchiveName: archive, ArchiveFormat: "tar.gz", ArchiveSHA256: pin.SHA256, ArchiveSizeBytes: pin.Size, BinaryPath: "ar-imms-otelcol", BinaryName: "ar-imms-otelcol"}, nil
 	case "arm64":
-		archive := fmt.Sprintf("ar-imms-otelcol_%s_linux_arm64.tar.gz", linuxCollectorVersion)
-		rawURL := "https://github.com/AR-IMMS/telemetry-agent/releases/download/collector-v0.2.0/" + archive
+		archive := fmt.Sprintf("ar-imms-otelcol_%s_linux_arm64.tar.gz", PinnedCollectorVersion)
+		rawURL := fmt.Sprintf("https://github.com/AR-IMMS/telemetry-agent/releases/download/collector-v%s/%s", PinnedCollectorVersion, archive)
 		rawSHA := strings.TrimSpace(os.Getenv("AR_IMMS_COLLECTOR_ARM64_SHA256"))
 		var size int64
 		if pin.Arm64 != nil {
@@ -68,7 +70,7 @@ func selectLinuxCollector(architecture string) (Artifact, error) {
 		if err != nil || !isAllowedArtifactURL(u) || u.RawQuery != "" || u.Fragment != "" || validateExpectedSHA256(rawSHA) != nil || size < 0 || size > maxArtifactBytes {
 			return Artifact{}, fmt.Errorf("Linux arm64 Collector release is not pinned; set AR_IMMS_COLLECTOR_ARM64_SHA256 or build with collector-release workflow")
 		}
-		return Artifact{Version: linuxCollectorVersion, OS: "linux", Architecture: "arm64", URL: rawURL, ArchiveName: archive, ArchiveFormat: "tar.gz", ArchiveSHA256: strings.ToLower(rawSHA), ArchiveSizeBytes: size, BinaryPath: "ar-imms-otelcol", BinaryName: "ar-imms-otelcol"}, nil
+		return Artifact{Version: PinnedCollectorVersion, OS: "linux", Architecture: "arm64", URL: rawURL, ArchiveName: archive, ArchiveFormat: "tar.gz", ArchiveSHA256: strings.ToLower(rawSHA), ArchiveSizeBytes: size, BinaryPath: "ar-imms-otelcol", BinaryName: "ar-imms-otelcol"}, nil
 	default:
 		return Artifact{}, fmt.Errorf("unsupported Collector architecture %q", architecture)
 	}
