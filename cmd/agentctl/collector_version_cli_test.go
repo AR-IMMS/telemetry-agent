@@ -1,10 +1,14 @@
 package main
 
-import "runtime"
+import (
+	"runtime"
+
+	"github.com/ar-imms/telemetry-agent/internal/runtime/provisioning"
+)
 
 func expectedCollectorVersion() string {
 	if runtime.GOOS == "linux" {
-		return "0.2.0"
+		return provisioning.PinnedCollectorVersion
 	}
 	return "0.160.0"
 }

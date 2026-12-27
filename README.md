@@ -3,7 +3,7 @@
 [![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)](go.mod)
 [![Platforms](https://img.shields.io/badge/OS-Windows%20%7C%20Linux%20(amd64%2Farm64)-4B5563)](#supported-platforms--pinned-runtime)
 [![OpAMP Supervisor](https://img.shields.io/badge/OpAMP%20Supervisor-v0.165.0-2563EB)](internal/runtime/provisioning/supervisor_artifact.go)
-[![Collector](https://img.shields.io/badge/ar--imms--otelcol-0.2.0%20%2F%200.2.1-059669)](packaging/collector/builder-config.yaml)
+[![Collector](https://img.shields.io/badge/ar--imms--otelcol-0.2.2-059669)](packaging/collector/builder-config.yaml)
 
 Cross-platform Go telemetry agent, authenticated OTLP edge ingress, and fleet supervisor runtime for the **AR-IMMS** data-center infrastructure monitoring platform.
 
@@ -13,13 +13,33 @@ Rather than templating or merging collector YAML locally, `agentctl` acts as a t
 
 ## Quick Start
 
-> For full OVH / Coolify / Tailscale cloud setup, see the [Cloud Monitoring Onboarding Runbook](docs/local/runbooks/cloud-monitoring-onboarding.md).
+> For step-by-step installation, local Docker setup, and day-2 CLI usage, see the [Agent Installation & Usage Guide](docs/local/runbooks/agent-installation.md). For OVH / Coolify / Tailscale production setup, see the [Cloud Monitoring Onboarding Runbook](docs/local/runbooks/cloud-monitoring-onboarding.md).
 > **Interactive Command Center (`v0.2.3+`):** Running `agentctl` (or double-clicking `agentctl.exe`) with no arguments on an interactive TTY opens a single continuous alt-screen TUI (`Live Status & Watch`, `Enroll / Re-enroll`, `Install`, `Exporters`, `Doctor`, `Logs`, `Uninstall`) with zero terminal flash. All subcommands below also remain directly scriptable for automation and CI/CD.
+
+### One-Line Core Bootstrap (Recommended)
+
+`core-backend` serves signed bootstrap installers that download `agentctl`, verify `SHA256SUMS.txt`, fetch public Root CAs, install the OS service, and enroll the host:
+
+```powershell
+# Windows (amd64 — Administrator PowerShell)
+$env:AR_IMMS_FLEET_INVITATION_TOKEN = "<invitation-token>"
+irm "https://<core-host>/api/v1/fleet/bootstrap/install.ps1" | iex
+```
+
+```bash
+# Linux (amd64 — sudo + systemd)
+export AR_IMMS_FLEET_INVITATION_TOKEN="<invitation-token>"
+curl -fsSL "https://<core-host>/api/v1/fleet/bootstrap/install.sh" | sudo -E bash
+```
+
+### Manual Install (`v0.2.4` Release Binaries)
+
+Download `agentctl-windows-amd64.exe` / `agentctl-linux-amd64` and `SHA256SUMS.txt` from [GitHub Releases (`v0.2.4`)](https://github.com/AR-IMMS/telemetry-agent/releases/tag/v0.2.4), verify SHA-256, then run:
 
 ### Windows (`amd64` — Administrator PowerShell)
 
 ```powershell
-# 1. Install Windows Service + pinned opampsupervisor v0.165.0 & ar-imms-otelcol
+# 1. Install Windows Service + pinned opampsupervisor v0.165.0 & ar-imms-otelcol 0.2.2
 .\agentctl.exe install `
   --opamp-server-url wss://<fleet-host>:28082/v1/opamp `
   --opamp-credential-source fleet `
@@ -34,9 +54,9 @@ $env:AR_IMMS_FLEET_INVITATION_TOKEN = "<invitation-token>"
   --fleet-ca-file C:\ProgramData\AR-IMMS\certs\fleet-root.crt `
   --provision-supervisor
 
-# 3. Provision host exporter & per-host secrets (optional)
+# 3. Provision host exporter & per-host secrets (e.g. Redis / MongoDB)
 .\agentctl.exe dependency install windows-exporter
-'<secret>' | .\agentctl.exe env set REDIS_PASSWORD
+'<secret>' | .\agentctl.exe env set MONGODB_PASSWORD
 
 # 4. Inspect health & connectivity
 .\agentctl.exe status
@@ -67,7 +87,7 @@ sudo ./agentctl status
 sudo ./agentctl doctor --json
 ```
 
-One-line installers are also available at `scripts/install/install.sh` and `scripts/install/install.ps1` (served in production by `core-backend` at `/api/v1/fleet/bootstrap/install.{sh,ps1}`).
+Standalone installer templates are also stored in `scripts/install/install.sh` and `scripts/install/install.ps1`.
 
 ---
 
@@ -147,7 +167,7 @@ telemetry-agent/
 │   ├── platform/                 # Shared primitives: atomicfs, filelock, events, SQLite pragmas/migrations
 │   └── testsupport/              # In-process mockfleet & deterministic SQLite fixtures
 ├── configs/fleet/                # Embedded otel-minimal.yaml, otel-fallback.yaml, reference otel.yaml
-├── packaging/collector/          # Custom OCB builder-config.yaml (`ar-imms-otelcol 0.2.1`) + `arimms_*` Go components
+├── packaging/collector/          # Custom OCB builder-config.yaml (`ar-imms-otelcol 0.2.2`) + `arimms_*` Go components
 ├── scripts/
 │   ├── install/                  # 1-line bootstrap scripts (install.sh, install.ps1)
 │   ├── check-architecture.ps1    # Automated CI architectural boundary, doc.go, and 450-LOC gate
@@ -205,8 +225,8 @@ The codebase follows a **Bounded-Context Hexagonal Architecture** verified autom
 
 | Target | `agentctl` | `opampsupervisor` | `ar-imms-otelcol` |
 |---|---|---|---|
-| `windows/amd64` | Supported (LocalSystem SCM) | `v0.165.0` (pinned SHA-256) | `0.2.0` pinned / `0.2.1` Mode B release |
-| `linux/amd64` | Supported (`arimms-agent` systemd) | `v0.165.0` (pinned SHA-256) | `0.2.0` pinned / `0.2.1` Mode B release |
+| `windows/amd64` | Supported (LocalSystem SCM) | `v0.165.0` (pinned SHA-256) | `0.2.2` pinned (includes `mongodbreceiver`) |
+| `linux/amd64` | Supported (`arimms-agent` systemd) | `v0.165.0` (pinned SHA-256) | `0.2.2` pinned (includes `mongodbreceiver`) |
 | `linux/arm64` | Supported (`arimms-agent` systemd) | `v0.165.0` (pinned SHA-256) | Env-pinned via `AR_IMMS_COLLECTOR_ARM64_SHA256` |
 
 ---

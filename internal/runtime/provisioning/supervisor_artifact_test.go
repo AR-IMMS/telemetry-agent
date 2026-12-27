@@ -66,8 +66,9 @@ func TestSelectArtifactWithLinuxArm64AndAirGappedMirror(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SelectArtifactWithOptions(linux/arm64): %v", err)
 	}
-	if art.URL != "https://mirror.corp.internal/releases/ar-imms-otelcol_0.2.0_linux_arm64.tar.gz" || art.ArchiveSHA256 != strings.Repeat("d", 64) {
-		t.Fatalf("unexpected mirror collector artifact: %+v", art)
+	expectedURL := "https://mirror.corp.internal/releases/ar-imms-otelcol_" + PinnedCollectorVersion + "_linux_arm64.tar.gz"
+	if art.URL != expectedURL || art.ArchiveSHA256 != strings.Repeat("d", 64) {
+		t.Fatalf("unexpected mirror collector artifact: %+v (want URL %s)", art, expectedURL)
 	}
 }
 

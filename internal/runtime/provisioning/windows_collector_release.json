@@ -1,6 +1,6 @@
 {
-  "version": "0.2.0",
-  "url": "https://github.com/AR-IMMS/telemetry-agent/releases/download/collector-v0.2.0/ar-imms-otelcol_0.2.0_windows_amd64.tar.gz",
-  "archive_sha256": "71383adc99bb2ae30b56805e4b7f199e67d86437863baeff688035e91eeb5e9b",
-  "archive_size_bytes": 49371314
+  "version": "0.2.2",
+  "url": "https://github.com/AR-IMMS/telemetry-agent/releases/download/collector-v0.2.2/ar-imms-otelcol_0.2.2_windows_amd64.tar.gz",
+  "archive_sha256": "274d0992ca08755af16258363aec7c7d9501b11f912535e457fdd4ae258fc65f",
+  "archive_size_bytes": 50733278
 }

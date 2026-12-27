@@ -17,11 +17,30 @@ func TestSelectArtifactWindowsUsesPinnedCustomCollector(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SelectArtifact(windows/amd64) error = %v", err)
 	}
-	if artifact.Version != "0.2.0" {
-		t.Fatalf("Version = %q, want 0.2.0", artifact.Version)
+	if artifact.Version != PinnedCollectorVersion {
+		t.Fatalf("Version = %q, want %q", artifact.Version, PinnedCollectorVersion)
 	}
 	if artifact.BinaryName != "ar-imms-otelcol.exe" || artifact.BinaryPath != "ar-imms-otelcol.exe" {
 		t.Fatalf("BinaryName/Path = %q/%q, want ar-imms-otelcol.exe", artifact.BinaryName, artifact.BinaryPath)
+	}
+	if artifact.ArchiveFormat != "tar.gz" {
+		t.Fatalf("ArchiveFormat = %q, want tar.gz", artifact.ArchiveFormat)
+	}
+	if err := validateExpectedSHA256(artifact.ArchiveSHA256); err != nil {
+		t.Fatalf("ArchiveSHA256 invalid: %v", err)
+	}
+}
+
+func TestSelectArtifactLinuxUsesPinnedCustomCollector(t *testing.T) {
+	artifact, err := SelectArtifact(identity.PlatformInfo{OS: "linux", Architecture: "amd64"})
+	if err != nil {
+		t.Fatalf("SelectArtifact(linux/amd64) error = %v", err)
+	}
+	if artifact.Version != PinnedCollectorVersion {
+		t.Fatalf("Version = %q, want %q", artifact.Version, PinnedCollectorVersion)
+	}
+	if artifact.BinaryName != "ar-imms-otelcol" || artifact.BinaryPath != "ar-imms-otelcol" {
+		t.Fatalf("BinaryName/Path = %q/%q, want ar-imms-otelcol", artifact.BinaryName, artifact.BinaryPath)
 	}
 	if artifact.ArchiveFormat != "tar.gz" {
 		t.Fatalf("ArchiveFormat = %q, want tar.gz", artifact.ArchiveFormat)

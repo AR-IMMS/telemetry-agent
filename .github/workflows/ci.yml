@@ -55,7 +55,10 @@ jobs:
             $binary = 'ar-imms-otelcol'
             $tar = 'tar'
             $url = $pin.url
-            if ($version -ne '0.2.0' -or $expected -notmatch '^[0-9a-f]{64}$' -or $url -notmatch '^https://' -or $pin.archive_size_bytes -le 0) { throw 'Linux custom Collector release is not pinned' }
+            $builderText = Get-Content -Raw packaging/collector/builder-config.yaml
+            if ($builderText -notmatch '(?m)^\s*version:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$') { throw 'Unable to parse dist.version from builder-config.yaml' }
+            $builderVersion = $Matches[1]
+            if ($version -ne $builderVersion -or $expected -notmatch '^[0-9a-f]{64}$' -or $url -notmatch '^https://' -or $pin.archive_size_bytes -le 0) { throw "Linux custom Collector release pin ($version) does not match builder-config.yaml ($builderVersion)" }
           }
           $collectorDir = Join-Path $env:RUNNER_TEMP 'otelcol'
           $archivePath = Join-Path $env:RUNNER_TEMP $archive
