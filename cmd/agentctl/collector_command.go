@@ -193,6 +193,12 @@ func runCollectorRuntime(
 		startFleetOTLPRotationLoop(runContext, statePath)
 	}()
 
+	discoveryDone := make(chan struct{})
+	go func() {
+		defer close(discoveryDone)
+		startFleetDiscoveryLoop(runContext, statePath)
+	}()
+
 	upgradeDone := make(chan struct{})
 	go func() {
 		defer close(upgradeDone)
@@ -210,6 +216,7 @@ func runCollectorRuntime(
 	statusErr := <-statusDone
 	<-opsDone
 	<-rotDone
+	<-discoveryDone
 	<-upgradeDone
 
 	if runtimeErr != nil {

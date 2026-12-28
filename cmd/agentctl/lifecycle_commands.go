@@ -232,6 +232,11 @@ func runUninstall(
 		"skip interactive confirmation prompt",
 	)
 	flags.BoolVar(assumeYes, "y", false, "shorthand for --yes")
+	skipRemoteNotify := flags.Bool(
+		"skip-remote-notify",
+		false,
+		"skip best-effort Fleet Manager uninstall notification",
+	)
 
 	if err := parseCompatibilityFlags(flags, args); err != nil {
 		return handleFlagParseError(err)
@@ -313,6 +318,10 @@ func runUninstall(
 		if st, loadErr := newAgentStateStore(*statePath).Load(); loadErr == nil {
 			supervisorStateDir = strings.TrimSpace(st.Supervisor.StateDirectory)
 		}
+	}
+
+	if !*skipRemoteNotify {
+		notifyRemoteUninstallBestEffort(ctx, *statePath, *purge, stderr)
 	}
 
 	if err := uninstallAgent(ctx, *statePath, *timeout); err != nil {

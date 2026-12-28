@@ -17,16 +17,18 @@ FLEET_URL=""
 OPAMP_URL=""
 FLEET_CA_FILE=""
 ENV_NAME="${AR_IMMS_ENV:-}"
+ENABLE_DOCKER_DISCOVERY=0
 HOST_TAGS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --token)             TOKEN="${2:-}"; shift 2 ;;
-    --fleet-url)         FLEET_URL="${2:-}"; shift 2 ;;
-    --opamp-url)         OPAMP_URL="${2:-}"; shift 2 ;;
-    --fleet-ca-file)     FLEET_CA_FILE="${2:-}"; shift 2 ;;
-    --env)               ENV_NAME="${2:-}"; shift 2 ;;
-    --host-tag)          HOST_TAGS+=("${2:-}"); shift 2 ;;
+    --token)                   TOKEN="${2:-}"; shift 2 ;;
+    --fleet-url)               FLEET_URL="${2:-}"; shift 2 ;;
+    --opamp-url)               OPAMP_URL="${2:-}"; shift 2 ;;
+    --fleet-ca-file)           FLEET_CA_FILE="${2:-}"; shift 2 ;;
+    --env)                     ENV_NAME="${2:-}"; shift 2 ;;
+    --enable-docker-discovery) ENABLE_DOCKER_DISCOVERY=1; shift ;;
+    --host-tag)                HOST_TAGS+=("${2:-}"); shift 2 ;;
     --version)           VERSION="${2:-}"; shift 2 ;;
     --base-url)          BASE_URL="${2:-}"; shift 2 ;;
     --artifact-base-url) ARTIFACT_BASE_URL="${2:-}"; shift 2 ;;
@@ -98,6 +100,10 @@ for grp in systemd-journal adm; do
     usermod -aG "$grp" arimms-agent
   fi
 done
+if [[ "$ENABLE_DOCKER_DISCOVERY" -eq 1 ]] && getent group docker >/dev/null 2>&1; then
+  echo "Enabling Docker discovery (opt-in): adding arimms-agent to docker group."
+  usermod -aG docker arimms-agent
+fi
 if [[ -d /var/lib/ar-imms/telemetry-agent ]]; then
   chown -R arimms-agent:arimms-agent /var/lib/ar-imms/telemetry-agent
 fi
