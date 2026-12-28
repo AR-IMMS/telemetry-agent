@@ -13,6 +13,7 @@ import (
 
 const (
 	subjectAgentRevoked          = "fleet.agent.revoked"
+	subjectAgentUninstalled      = "fleet.agent.uninstalled"
 	subjectOTLPCredentialRotated = "fleet.otlp.credential_rotated"
 )
 
@@ -58,14 +59,22 @@ func StartNATSEvictor(natsURL string, cache *CachedVerifier, logger *slog.Logger
 		nc.Close()
 		return nil, fmt.Errorf("subscribe %s: %w", subjectAgentRevoked, err)
 	}
+	uninstalledSub, err := nc.Subscribe(subjectAgentUninstalled, onEvent)
+	if err != nil {
+		_ = revokedSub.Unsubscribe()
+		nc.Close()
+		return nil, fmt.Errorf("subscribe %s: %w", subjectAgentUninstalled, err)
+	}
 	rotatedSub, err := nc.Subscribe(subjectOTLPCredentialRotated, onEvent)
 	if err != nil {
 		_ = revokedSub.Unsubscribe()
+		_ = uninstalledSub.Unsubscribe()
 		nc.Close()
 		return nil, fmt.Errorf("subscribe %s: %w", subjectOTLPCredentialRotated, err)
 	}
 	return func() {
 		_ = revokedSub.Unsubscribe()
+		_ = uninstalledSub.Unsubscribe()
 		_ = rotatedSub.Unsubscribe()
 		nc.Close()
 	}, nil
