@@ -11,7 +11,10 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
-const subjectAgentRevoked = "fleet.agent.revoked"
+const (
+	subjectAgentRevoked          = "fleet.agent.revoked"
+	subjectOTLPCredentialRotated = "fleet.otlp.credential_rotated"
+)
 
 type revocationEventEnvelope struct {
 	Payload *revocationEventFields `json:"payload"`
@@ -24,7 +27,8 @@ type revocationEventFields struct {
 }
 
 // StartNATSEvictor connects to NATS and evicts cached OTLP principals whenever
-// a fleet.agent.revoked event is published. It returns a close function.
+// a fleet.agent.revoked or fleet.otlp.credential_rotated event is published.
+// It returns a close function.
 func StartNATSEvictor(natsURL string, cache *CachedVerifier, logger *slog.Logger) (func(), error) {
 	if strings.TrimSpace(natsURL) == "" || cache == nil {
 		return func() {}, nil
@@ -39,22 +43,30 @@ func StartNATSEvictor(natsURL string, cache *CachedVerifier, logger *slog.Logger
 	if err != nil {
 		return nil, fmt.Errorf("connect NATS for OTLP cache eviction: %w", err)
 	}
-	sub, err := nc.Subscribe(subjectAgentRevoked, func(msg *nats.Msg) {
+	onEvent := func(msg *nats.Msg) {
 		agentID, nodeID, parseErr := ParseRevocationIDs(msg.Data)
 		if parseErr != nil {
 			if logger != nil {
-				logger.Warn("ignoring malformed revocation message", "error", parseErr)
+				logger.Warn("ignoring malformed revocation message", "subject", msg.Subject, "error", parseErr)
 			}
 			return
 		}
 		cache.Evict(agentID, nodeID)
-	})
+	}
+	revokedSub, err := nc.Subscribe(subjectAgentRevoked, onEvent)
 	if err != nil {
 		nc.Close()
 		return nil, fmt.Errorf("subscribe %s: %w", subjectAgentRevoked, err)
 	}
+	rotatedSub, err := nc.Subscribe(subjectOTLPCredentialRotated, onEvent)
+	if err != nil {
+		_ = revokedSub.Unsubscribe()
+		nc.Close()
+		return nil, fmt.Errorf("subscribe %s: %w", subjectOTLPCredentialRotated, err)
+	}
 	return func() {
-		_ = sub.Unsubscribe()
+		_ = revokedSub.Unsubscribe()
+		_ = rotatedSub.Unsubscribe()
 		nc.Close()
 	}, nil
 }
