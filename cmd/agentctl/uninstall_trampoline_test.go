@@ -41,6 +41,7 @@ func TestMaybeHandoffSelfUninstallTriggersWhenRunningInstalledBinary(t *testing.
 		statePath,
 		2*time.Minute,
 		true,
+		true,
 		func() (string, error) { return installedBin, nil },
 		&stdout,
 		&stderr,
@@ -65,7 +66,7 @@ func TestMaybeHandoffSelfUninstallTriggersWhenRunningInstalledBinary(t *testing.
 	if _, statErr := os.Stat(spawnedBin); statErr != nil {
 		t.Fatalf("expected temp binary %q to exist: %v", spawnedBin, statErr)
 	}
-	wantArgs := []string{"uninstall", "--state-path", statePath, "--timeout", "2m0s", "--yes", "--purge"}
+	wantArgs := []string{"uninstall", "--state-path", statePath, "--timeout", "2m0s", "--yes", "--purge", "--skip-remote-notify"}
 	if !slices.Equal(spawnedArgs, wantArgs) {
 		t.Fatalf("spawnedArgs = %v, want %v", spawnedArgs, wantArgs)
 	}
@@ -115,6 +116,7 @@ func TestMaybeHandoffSelfUninstallSkipsExternalOrTrampolineChild(t *testing.T) {
 		statePath,
 		time.Minute,
 		false,
+		false,
 		func() (string, error) { return externalBin, nil },
 		io.Discard,
 		io.Discard,
@@ -129,6 +131,7 @@ func TestMaybeHandoffSelfUninstallSkipsExternalOrTrampolineChild(t *testing.T) {
 	handedOff, err = maybeHandoffSelfUninstall(
 		statePath,
 		time.Minute,
+		false,
 		false,
 		func() (string, error) { return installedBin, nil },
 		io.Discard,
@@ -158,6 +161,7 @@ func TestMaybeHandoffSelfUninstallRemovesTempBinaryWhenSpawnFails(t *testing.T) 
 	handedOff, err := maybeHandoffSelfUninstall(
 		statePath,
 		time.Minute,
+		false,
 		false,
 		func() (string, error) { return installedBin, nil },
 		io.Discard,

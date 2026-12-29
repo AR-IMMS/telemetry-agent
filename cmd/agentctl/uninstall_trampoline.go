@@ -61,6 +61,7 @@ func maybeHandoffSelfUninstall(
 	statePath string,
 	timeout time.Duration,
 	purge bool,
+	skipRemoteNotify bool,
 	currentExe func() (string, error),
 	stdout io.Writer,
 	stderr io.Writer,
@@ -105,7 +106,7 @@ func maybeHandoffSelfUninstall(
 		spawn = startDetachedTrampoline
 	}
 
-	args := buildTrampolineUninstallArgs(statePath, timeout, purge)
+	args := buildTrampolineUninstallArgs(statePath, timeout, purge, skipRemoteNotify)
 	env := append(
 		os.Environ(),
 		uninstallTrampolineEnv+"=1",
@@ -124,6 +125,7 @@ func buildTrampolineUninstallArgs(
 	statePath string,
 	timeout time.Duration,
 	purge bool,
+	skipRemoteNotify bool,
 ) []string {
 	args := []string{
 		"uninstall",
@@ -133,6 +135,9 @@ func buildTrampolineUninstallArgs(
 	}
 	if purge {
 		args = append(args, "--purge")
+	}
+	if skipRemoteNotify {
+		args = append(args, "--skip-remote-notify")
 	}
 	return args
 }
