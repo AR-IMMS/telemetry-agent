@@ -16,6 +16,7 @@ import (
 	"github.com/ar-imms/telemetry-agent/internal/cli/tui"
 	"github.com/ar-imms/telemetry-agent/internal/diagnostics"
 	agenthealth "github.com/ar-imms/telemetry-agent/internal/health"
+	opampsupervisorconfig "github.com/ar-imms/telemetry-agent/internal/runtime/opamp"
 	agentinstallation "github.com/ar-imms/telemetry-agent/internal/runtime/service"
 )
 
@@ -204,6 +205,9 @@ func collectSelfDiagnostics(ctx context.Context, statePath, healthEndpoint strin
 		cfg.SupervisorConfigPath = st.Supervisor.ConfigurationPath
 		cfg.GatewayEndpoint = st.Collector.GatewayEndpoint
 		cfg.CollectorBinaryPath = st.Collector.BinaryPath
+		if derived := opampsupervisorconfig.DeriveCollectorMetricsEndpoint(st.Collector.HealthEndpoint); derived != "" {
+			cfg.CollectorMetricsURL = derived
+		}
 		for name, dep := range st.Dependencies {
 			if dep.Enabled {
 				cfg.EnabledDependencies = append(cfg.EnabledDependencies, name)
