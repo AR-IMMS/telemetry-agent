@@ -29,8 +29,8 @@ const (
 	ConfidenceHigh   = "high"
 	ConfidenceMedium = "medium"
 
-	MaxDetectedStacks  = 30
-	MaxUnknownStacks   = 20
+	MaxDetectedStacks = 30
+	MaxUnknownStacks  = 20
 )
 
 // DetectedStack describes one runtime stack or container workload observed on a host.
@@ -48,6 +48,7 @@ type DetectedStack struct {
 
 // Report is the secret-free host stack auto-discovery snapshot sent to Fleet Manager.
 type Report struct {
+	OS             string          `json:"os,omitempty"`
 	DockerAccess   string          `json:"docker_access"`
 	DetectedStacks []DetectedStack `json:"detected_stacks"`
 	ScannedAt      time.Time       `json:"scanned_at"`
@@ -57,6 +58,7 @@ type Report struct {
 // so background reporters only POST when observed stacks or docker access change.
 func Fingerprint(r Report) string {
 	type canonical struct {
+		OS             string          `json:"os,omitempty"`
 		DockerAccess   string          `json:"docker_access"`
 		DetectedStacks []DetectedStack `json:"detected_stacks"`
 	}
@@ -72,6 +74,7 @@ func Fingerprint(r Report) string {
 	}
 	slices.SortFunc(stacks, compareDetectedStack)
 	b, _ := json.Marshal(canonical{
+		OS:             strings.ToLower(strings.TrimSpace(r.OS)),
 		DockerAccess:   strings.TrimSpace(r.DockerAccess),
 		DetectedStacks: stacks,
 	})

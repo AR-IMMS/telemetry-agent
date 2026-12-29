@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -27,6 +28,9 @@ func TestDetectorClassifiesSupportedAndUnknownDockerContainers(t *testing.T) {
 	}
 
 	report := d.Scan(context.Background())
+	if report.OS != runtime.GOOS {
+		t.Fatalf("got os=%q, want %q", report.OS, runtime.GOOS)
+	}
 	if report.DockerAccess != DockerAccessAccessible {
 		t.Fatalf("got docker_access=%q, want accessible", report.DockerAccess)
 	}
@@ -51,12 +55,17 @@ func TestDetectorClassifiesSupportedAndUnknownDockerContainers(t *testing.T) {
 		}
 	}
 
-	// Fingerprint must ignore ScannedAt.
+	// Fingerprint must ignore ScannedAt but distinguish OS.
 	fp1 := Fingerprint(report)
 	report.ScannedAt = now.Add(10 * time.Minute)
 	fp2 := Fingerprint(report)
 	if fp1 != fp2 {
 		t.Fatalf("fingerprint changed only on timestamp: %s vs %s", fp1, fp2)
+	}
+	report.OS = "other-os"
+	fp3 := Fingerprint(report)
+	if fp1 == fp3 {
+		t.Fatalf("fingerprint ignored OS change: %s vs %s", fp1, fp3)
 	}
 }
 
