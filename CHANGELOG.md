@@ -1,3 +1,12 @@
+## [0.2.4] - 2026-12-27
+
+### Added
+- **MongoDB Receiver (`mongodbreceiver v0.165.0`) in `ar-imms-otelcol 0.2.2`:** Added `mongodbreceiver` to `packaging/collector/builder-config.yaml`, `Dockerfile`, and `smoke.yaml`, and pinned verified `windows/amd64` and `linux/amd64` `collector-v0.2.2` release checksums (`abe2509`, `be9ad64`).
+
+### Changed
+- **Centralized Collector Version & Build Tooling:** Centralized `PinnedCollectorVersion` in `internal/runtime/provisioning` and parameterized `scripts/build-custom-collector-windows.ps1` and `scripts/pin-custom-collector.py` (`deba12b`, `a9898bd`).
+- **End-User Installation & Usage Documentation:** Rewrote [Agent Installation & Usage Guide](docs/local/runbooks/agent-installation.md) for `v0.2.4` (1-line Core bootstrap, manual SHA-256 verification, `agentctl env`, `dependency`, local Docker setup, day-2 ops, and clean uninstall), updated [README.md](README.md), [Cloud Monitoring Onboarding Runbook](docs/local/runbooks/cloud-monitoring-onboarding.md), and [Docs Index](docs/README.md), and synced `docs/shared` to `81ca798`.
+
 ## [0.2.3] - 2026-12-20
 
 ### Added

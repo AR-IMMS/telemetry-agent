@@ -20,7 +20,7 @@ Before onboarding any host, ensure the cloud control & observability stacks are 
    - `TAILSCALE_BIND_ADDRESS=<OVH-TAILSCALE-IP>` (exposes `:28081` Fleet, `:28082` OpAMP WSS, `:14319` OTLP Ingress only on Tailscale)
    - `FLEET_OPAMP_ENDPOINT=wss://<OVH-TAILSCALE-HOST>:28082/v1/opamp`
    - `OTLP_INGRESS_GATEWAY_ORIGIN=http://otel-gateway:4318` (with Coolify `Connect to Predefined Network` enabled on both Backend & Observability resources; or private Tailscale IP if separated)
-   - *(Optional for one-liner bootstrap)* `FLEET_BOOTSTRAP_CORE_ORIGIN=https://<CORE-DOMAIN>`, `FLEET_BOOTSTRAP_PUBLIC_ORIGIN=https://<OVH-TAILSCALE-HOST>:28081`, `FLEET_BOOTSTRAP_OTLP_ENDPOINT=https://<OVH-TAILSCALE-HOST>:14319`, `FLEET_BOOTSTRAP_AGENT_VERSION=v0.2.2`
+   - *(Optional for one-liner bootstrap)* `FLEET_BOOTSTRAP_CORE_ORIGIN=https://<CORE-DOMAIN>`, `FLEET_BOOTSTRAP_PUBLIC_ORIGIN=https://<OVH-TAILSCALE-HOST>:28081`, `FLEET_BOOTSTRAP_OTLP_ENDPOINT=https://<OVH-TAILSCALE-HOST>:14319`, `FLEET_BOOTSTRAP_AGENT_VERSION=v0.2.4`
    - *(Optional for Mode B remote collector updates)* `FLEET_ARTIFACTS_S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com`, `FLEET_ARTIFACTS_S3_REGION=auto`, `FLEET_ARTIFACTS_S3_BUCKET=ar-imms-artifacts`, `FLEET_ARTIFACTS_S3_ACCESS_KEY_ID`, `FLEET_ARTIFACTS_S3_SECRET_ACCESS_KEY`
 3. **Coolify — Observability Resource (`deploy/compose.observability.production.yaml`):**
    - `OTEL_BIND_ADDRESS=<OVH-TAILSCALE-IP>`
@@ -139,14 +139,16 @@ $env:AR_IMMS_FLEET_INVITATION_TOKEN = "<INVITATION_TOKEN>"
 
 ## 5. Secrets, Rollout & Verification
 
-1. **Inject host secrets (`collector.env`)** when monitoring databases/caches (no YAML secrets):
+1. **Inject host secrets (`collector.env`)** when monitoring databases/caches such as Redis, PostgreSQL, or MongoDB (`mongodbreceiver v0.165.0` in `ar-imms-otelcol 0.2.2`; zero YAML secrets):
    ```powershell
    '<secret-value>' | agentctl env set REDIS_PASSWORD
+   '<mongo-user>'   | agentctl env set MONGODB_USERNAME
+   '<mongo-pass>'   | agentctl env set MONGODB_PASSWORD
    agentctl env list --json
    ```
    Wait ~5s for the Supervisor credential watcher to reload and publish key names under `arimms.env_keys`.
 2. **Confirm `ONLINE` status:** Verify in Web DCIM or `GET https://<CORE-DOMAIN>/api/v1/fleet/agents`.
-3. **Assign Collector pipeline:** Compile a starter template in Stack Builder (`host-metrics-otlp` on Linux, or `windows-host-lhm-otlp` on Windows for `host_metrics` + `windows-exporter` + `libre-hardware-monitor` + `resource_detection`) and attach via Policy (`selector: { role: "cloud-node" }`) or Bulk Deployment (`POST /deployments`, include `"force_override": true` if overriding a `MANUAL` agent).
+3. **Assign Collector pipeline:** Compile a starter template in Stack Builder (`host-metrics-otlp` on Linux, `windows-host-lhm-otlp` on Windows for `host_metrics` + `windows-exporter` + `libre-hardware-monitor` + `resource_detection`, or `mongodb-metrics-otlp` for `mongodbreceiver`) and attach via Policy (`selector: { role: "cloud-node" }`) or Bulk Deployment (`POST /deployments`, include `"force_override": true` if overriding a `MANUAL` agent).
 4. **Verify Grafana:** Open `http://<OVH-TAILSCALE-IP>:13000` over Tailscale and check Dashboard 01 (`Fleet & Host Infrastructure`) or query Prometheus/Loki/Tempo filtered by host/instance attributes.
 
 ---

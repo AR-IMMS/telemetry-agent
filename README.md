@@ -13,13 +13,33 @@ Rather than templating or merging collector YAML locally, `agentctl` acts as a t
 
 ## Quick Start
 
-> For full OVH / Coolify / Tailscale cloud setup, see the [Cloud Monitoring Onboarding Runbook](docs/local/runbooks/cloud-monitoring-onboarding.md).
+> For step-by-step installation, local Docker setup, and day-2 CLI usage, see the [Agent Installation & Usage Guide](docs/local/runbooks/agent-installation.md). For OVH / Coolify / Tailscale production setup, see the [Cloud Monitoring Onboarding Runbook](docs/local/runbooks/cloud-monitoring-onboarding.md).
 > **Interactive Command Center (`v0.2.3+`):** Running `agentctl` (or double-clicking `agentctl.exe`) with no arguments on an interactive TTY opens a single continuous alt-screen TUI (`Live Status & Watch`, `Enroll / Re-enroll`, `Install`, `Exporters`, `Doctor`, `Logs`, `Uninstall`) with zero terminal flash. All subcommands below also remain directly scriptable for automation and CI/CD.
+
+### One-Line Core Bootstrap (Recommended)
+
+`core-backend` serves signed bootstrap installers that download `agentctl`, verify `SHA256SUMS.txt`, fetch public Root CAs, install the OS service, and enroll the host:
+
+```powershell
+# Windows (amd64 — Administrator PowerShell)
+$env:AR_IMMS_FLEET_INVITATION_TOKEN = "<invitation-token>"
+irm "https://<core-host>/api/v1/fleet/bootstrap/install.ps1" | iex
+```
+
+```bash
+# Linux (amd64 — sudo + systemd)
+export AR_IMMS_FLEET_INVITATION_TOKEN="<invitation-token>"
+curl -fsSL "https://<core-host>/api/v1/fleet/bootstrap/install.sh" | sudo -E bash
+```
+
+### Manual Install (`v0.2.4` Release Binaries)
+
+Download `agentctl-windows-amd64.exe` / `agentctl-linux-amd64` and `SHA256SUMS.txt` from [GitHub Releases (`v0.2.4`)](https://github.com/AR-IMMS/telemetry-agent/releases/tag/v0.2.4), verify SHA-256, then run:
 
 ### Windows (`amd64` — Administrator PowerShell)
 
 ```powershell
-# 1. Install Windows Service + pinned opampsupervisor v0.165.0 & ar-imms-otelcol
+# 1. Install Windows Service + pinned opampsupervisor v0.165.0 & ar-imms-otelcol 0.2.2
 .\agentctl.exe install `
   --opamp-server-url wss://<fleet-host>:28082/v1/opamp `
   --opamp-credential-source fleet `
@@ -34,9 +54,9 @@ $env:AR_IMMS_FLEET_INVITATION_TOKEN = "<invitation-token>"
   --fleet-ca-file C:\ProgramData\AR-IMMS\certs\fleet-root.crt `
   --provision-supervisor
 
-# 3. Provision host exporter & per-host secrets (optional)
+# 3. Provision host exporter & per-host secrets (e.g. Redis / MongoDB)
 .\agentctl.exe dependency install windows-exporter
-'<secret>' | .\agentctl.exe env set REDIS_PASSWORD
+'<secret>' | .\agentctl.exe env set MONGODB_PASSWORD
 
 # 4. Inspect health & connectivity
 .\agentctl.exe status
@@ -67,7 +87,7 @@ sudo ./agentctl status
 sudo ./agentctl doctor --json
 ```
 
-One-line installers are also available at `scripts/install/install.sh` and `scripts/install/install.ps1` (served in production by `core-backend` at `/api/v1/fleet/bootstrap/install.{sh,ps1}`).
+Standalone installer templates are also stored in `scripts/install/install.sh` and `scripts/install/install.ps1`.
 
 ---
 
