@@ -17,33 +17,52 @@ const (
 	StackPostgreSQL = "postgresql"
 	StackMongoDB    = "mongodb"
 	StackRedis      = "redis"
+	StackMySQL      = "mysql"
+	StackNginx      = "nginx"
+	StackKafka      = "kafka"
+	StackClickHouse = "clickhouse"
+	StackRabbitMQ   = "rabbitmq"
 	StackDocker     = "docker"
 	StackHost       = "host"
 	StackUnknown    = "unknown"
 
+	RuntimeContainer = "container"
+	RuntimeSystemd   = "systemd"
+	RuntimeHost      = "host"
+
 	SourceDockerContainer = "docker_container"
 	SourceHostProcess     = "host_process"
+	SourceSystemdUnit     = "systemd_unit"
+	SourceListeningPort   = "listening_port"
+	SourceConfigHint      = "config_hint"
 	SourceTCPPort         = "tcp_port"
 	SourceHostBaseline    = "host_baseline"
 
 	ConfidenceHigh   = "high"
 	ConfidenceMedium = "medium"
+	ConfidenceLow    = "low"
 
 	MaxDetectedStacks = 30
 	MaxUnknownStacks  = 20
+	MaxSignals        = 16
 )
 
 // DetectedStack describes one runtime stack or container workload observed on a host.
 type DetectedStack struct {
-	Stack         string `json:"stack"`
-	Supported     bool   `json:"supported"`
-	Source        string `json:"source"`
-	Confidence    string `json:"confidence"`
-	Name          string `json:"name,omitempty"`
-	Image         string `json:"image,omitempty"`
-	ContainerName string `json:"container_name,omitempty"`
-	EndpointHint  string `json:"endpoint_hint,omitempty"`
-	Ports         []int  `json:"ports,omitempty"`
+	Stack         string   `json:"stack"`
+	Supported     bool     `json:"supported"`
+	Source        string   `json:"source"`
+	Confidence    string   `json:"confidence"`
+	RuntimeEnv    string   `json:"runtime_env,omitempty"`
+	Signals       []string `json:"signals,omitempty"`
+	RuleID        string   `json:"rule_id,omitempty"`
+	Priority      int      `json:"priority,omitempty"`
+	TemplateHint  string   `json:"template_hint,omitempty"`
+	Name          string   `json:"name,omitempty"`
+	Image         string   `json:"image,omitempty"`
+	ContainerName string   `json:"container_name,omitempty"`
+	EndpointHint  string   `json:"endpoint_hint,omitempty"`
+	Ports         []int    `json:"ports,omitempty"`
 }
 
 // Report is the secret-free host stack auto-discovery snapshot sent to Fleet Manager.
@@ -71,6 +90,12 @@ func Fingerprint(r Report) string {
 			slices.Sort(ports)
 			stacks[i].Ports = ports
 		}
+		if len(stacks[i].Signals) > 1 {
+			sigs := make([]string, len(stacks[i].Signals))
+			copy(sigs, stacks[i].Signals)
+			slices.Sort(sigs)
+			stacks[i].Signals = sigs
+		}
 	}
 	slices.SortFunc(stacks, compareDetectedStack)
 	b, _ := json.Marshal(canonical{
@@ -90,7 +115,16 @@ func compareDetectedStack(a, b DetectedStack) int {
 		}
 		return 1
 	}
+	if a.Priority != b.Priority {
+		if a.Priority > b.Priority {
+			return -1
+		}
+		return 1
+	}
 	if c := strings.Compare(a.Stack, b.Stack); c != 0 {
+		return c
+	}
+	if c := strings.Compare(a.RuntimeEnv, b.RuntimeEnv); c != 0 {
 		return c
 	}
 	if c := strings.Compare(a.Source, b.Source); c != 0 {

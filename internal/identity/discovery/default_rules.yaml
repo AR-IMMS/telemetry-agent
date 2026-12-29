@@ -1,0 +1,282 @@
+rules:
+  - id: postgresql
+    stack: postgresql
+    supported: true
+    priority: 100
+    telemetry_template: postgresql-metrics
+    image_patterns:
+      - bitnami/postgresql
+      - postgres
+      - postgis/postgis
+      - timescale/timescaledb
+    exclude_image_patterns:
+      - exporter
+      - pgbouncer
+      - pgadmin
+      - backup
+    process_names:
+      - postgres
+      - postmaster
+    exclude_process_names:
+      - psql
+      - pg_dump
+      - pg_restore
+      - grep
+      - curl
+      - wget
+    cmdline_patterns:
+      - /postgresql.conf
+      - postgres -d
+    exclude_cmdline_patterns:
+      - exporter
+      - pg_dump
+      - grep
+    systemd_units:
+      - postgresql
+      - postgresql@
+    default_ports: [5432]
+    config_paths:
+      - /etc/postgresql
+      - /var/lib/postgresql/data/postgresql.conf
+    env_key_hints:
+      - POSTGRES_DB
+      - PGDATA
+
+  - id: mongodb
+    stack: mongodb
+    supported: true
+    priority: 100
+    telemetry_template: mongodb-metrics
+    image_patterns:
+      - bitnami/mongodb
+      - percona/percona-server-mongodb
+      - mongodb/mongodb-community-server
+      - mongodb/mongodb-enterprise-server
+      - mongo
+      - mongodb
+    exclude_image_patterns:
+      - exporter
+      - express
+      - compass
+    process_names:
+      - mongod
+      - mongos
+    exclude_process_names:
+      - mongosh
+      - mongodump
+      - mongorestore
+      - grep
+      - curl
+    cmdline_patterns:
+      - mongod.conf
+    exclude_cmdline_patterns:
+      - exporter
+      - grep
+    systemd_units:
+      - mongod
+      - mongodb
+    default_ports: [27017]
+    config_paths:
+      - /etc/mongod.conf
+    env_key_hints:
+      - MONGO_INITDB_DATABASE
+
+  - id: redis
+    stack: redis
+    supported: true
+    priority: 100
+    telemetry_template: redis-metrics
+    image_patterns:
+      - bitnami/redis
+      - bitnami/valkey
+      - redis-stack-server
+      - redis-stack
+      - redis
+      - valkey
+    exclude_image_patterns:
+      - exporter
+      - insight
+      - commander
+      - sentinel
+    process_names:
+      - redis-server
+      - valkey-server
+    exclude_process_names:
+      - redis-cli
+      - valkey-cli
+      - grep
+    cmdline_patterns:
+      - redis.conf
+      - valkey.conf
+    exclude_cmdline_patterns:
+      - exporter
+      - grep
+    systemd_units:
+      - redis
+      - redis-server
+      - valkey-server
+    default_ports: [6379]
+    config_paths:
+      - /etc/redis/redis.conf
+      - /etc/valkey/valkey.conf
+    env_key_hints:
+      - REDIS_PORT
+
+  - id: mysql
+    stack: mysql
+    supported: true
+    priority: 95
+    telemetry_template: mysql-metrics
+    image_patterns:
+      - bitnami/mysql
+      - bitnami/mariadb
+      - mysql
+      - mariadb
+      - percona/percona-server
+    exclude_image_patterns:
+      - exporter
+      - phpmyadmin
+      - router
+    process_names:
+      - mysqld
+      - mariadbd
+    exclude_process_names:
+      - mysql
+      - mysqldump
+      - mysqladmin
+      - grep
+    cmdline_patterns:
+      - /my.cnf
+    exclude_cmdline_patterns:
+      - exporter
+      - grep
+    systemd_units:
+      - mysql
+      - mysqld
+      - mariadb
+    default_ports: [3306]
+    config_paths:
+      - /etc/mysql/my.cnf
+      - /etc/my.cnf
+    env_key_hints:
+      - MYSQL_DATABASE
+      - MARIADB_DATABASE
+
+  - id: nginx
+    stack: nginx
+    supported: true
+    priority: 90
+    telemetry_template: nginx-metrics
+    image_patterns:
+      - bitnami/nginx
+      - openresty/openresty
+      - nginx
+    exclude_image_patterns:
+      - exporter
+      - ingress
+    process_names:
+      - nginx
+      - openresty
+    exclude_process_names:
+      - grep
+      - curl
+    cmdline_patterns:
+      - "nginx: master process"
+      - nginx.conf
+    exclude_cmdline_patterns:
+      - exporter
+      - grep
+    systemd_units:
+      - nginx
+    default_ports: [80, 443]
+    config_paths:
+      - /etc/nginx/nginx.conf
+    env_key_hints:
+      - NGINX_HOST
+
+  - id: kafka
+    stack: kafka
+    supported: true
+    priority: 90
+    telemetry_template: kafka-metrics
+    image_patterns:
+      - bitnami/kafka
+      - confluentinc/cp-kafka
+      - apache/kafka
+    exclude_image_patterns:
+      - exporter
+      - kafka-ui
+      - connect
+    process_names:
+      - kafka
+    exclude_process_names:
+      - grep
+    cmdline_patterns:
+      - kafka.kafka
+      - /kafka/server.properties
+    exclude_cmdline_patterns:
+      - exporter
+      - grep
+    systemd_units:
+      - kafka
+    default_ports: [9092]
+    config_paths:
+      - /etc/kafka/server.properties
+    env_key_hints:
+      - KAFKA_BROKER_ID
+      - KAFKA_NODE_ID
+
+  - id: clickhouse
+    stack: clickhouse
+    supported: false
+    priority: 60
+    image_patterns:
+      - clickhouse/clickhouse-server
+      - yandex/clickhouse-server
+    exclude_image_patterns:
+      - exporter
+    process_names:
+      - clickhouse-server
+    exclude_process_names:
+      - clickhouse-client
+      - grep
+    cmdline_patterns:
+      - clickhouse-server
+    exclude_cmdline_patterns:
+      - exporter
+      - grep
+    systemd_units:
+      - clickhouse-server
+    default_ports: [8123, 9000]
+    config_paths:
+      - /etc/clickhouse-server/config.xml
+    env_key_hints:
+      - CLICKHOUSE_DB
+
+  - id: rabbitmq
+    stack: rabbitmq
+    supported: false
+    priority: 60
+    image_patterns:
+      - bitnami/rabbitmq
+      - rabbitmq
+    exclude_image_patterns:
+      - exporter
+    process_names:
+      - rabbitmq-server
+    exclude_process_names:
+      - rabbitmqctl
+      - grep
+    cmdline_patterns:
+      - rabbitmq_server
+      - -sname rabbit@
+    exclude_cmdline_patterns:
+      - exporter
+      - grep
+    systemd_units:
+      - rabbitmq-server
+    default_ports: [5672, 15672]
+    config_paths:
+      - /etc/rabbitmq/rabbitmq.conf
+    env_key_hints:
+      - RABBITMQ_DEFAULT_VHOST
