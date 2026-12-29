@@ -42,11 +42,12 @@ type CachedVerifier struct {
 	maxEntries  int
 	now         func() time.Time
 
-	mu       sync.RWMutex
-	entries  map[[32]byte]cacheEntry
-	byAgent  map[string]map[[32]byte]struct{}
-	byNode   map[string]map[[32]byte]struct{}
-	inflight map[[32]byte]*inflightCall
+	mu         sync.RWMutex
+	entries    map[[32]byte]cacheEntry
+	byAgent    map[string]map[[32]byte]struct{}
+	byNode     map[string]map[[32]byte]struct{}
+	inflight   map[[32]byte]*inflightCall
+	evictEpoch uint64
 }
 
 // NewCachedVerifier constructs a bounded TTL caching wrapper around upstream.
@@ -109,6 +110,7 @@ func (c *CachedVerifier) Verify(ctx context.Context, token string) (Principal, e
 	}
 	call := &inflightCall{done: make(chan struct{})}
 	c.inflight[key] = call
+	startEpoch := c.evictEpoch
 	c.mu.Unlock()
 
 	principal, err := c.upstream.Verify(ctx, token)
@@ -118,7 +120,7 @@ func (c *CachedVerifier) Verify(ctx context.Context, token string) (Principal, e
 
 	c.mu.Lock()
 	delete(c.inflight, key)
-	if err == nil {
+	if err == nil && c.evictEpoch == startEpoch {
 		c.storeLocked(key, principal, c.now())
 	}
 	c.mu.Unlock()
@@ -126,10 +128,13 @@ func (c *CachedVerifier) Verify(ctx context.Context, token string) (Principal, e
 	return principal, err
 }
 
-// Evict removes all cached entries matching agentID or nodeID immediately.
+// Evict removes all cached entries matching agentID or nodeID immediately and
+// advances the eviction epoch so in-flight upstream checks cannot re-cache
+// credentials that were revoked while verification was running.
 func (c *CachedVerifier) Evict(agentID, nodeID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.evictEpoch++
 	if agentID != "" {
 		for key := range c.byAgent[agentID] {
 			c.deleteKeyLocked(key)
@@ -140,6 +145,18 @@ func (c *CachedVerifier) Evict(agentID, nodeID string) {
 			c.deleteKeyLocked(key)
 		}
 	}
+}
+
+// Clear drops all cached entries immediately and advances the eviction epoch.
+// Called on NATS disconnect/reconnect so OTLP verification fails closed back
+// to Fleet authority instead of serving potentially stale tokens.
+func (c *CachedVerifier) Clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.evictEpoch++
+	c.entries = make(map[[32]byte]cacheEntry)
+	c.byAgent = make(map[string]map[[32]byte]struct{})
+	c.byNode = make(map[string]map[[32]byte]struct{})
 }
 
 func (c *CachedVerifier) storeLocked(key [32]byte, principal Principal, now time.Time) {
