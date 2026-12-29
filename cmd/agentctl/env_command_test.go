@@ -56,7 +56,7 @@ func TestEnvSetListUnsetAndSecretRedaction(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("env list failed: code=%d stderr=%q", code, stderr)
 	}
-	if stdout != "POSTGRES_PASSWORD\nREDIS_PASSWORD\n" {
+	if stdout != "POSTGRES_PASSWORD  [env_file]\nREDIS_PASSWORD  [env_file]\n" {
 		t.Fatalf("env list stdout = %q", stdout)
 	}
 	if strings.Contains(stdout, secret) || strings.Contains(stdout, "pg-pw-42") {
