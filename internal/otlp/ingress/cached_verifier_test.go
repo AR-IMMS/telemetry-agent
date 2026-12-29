@@ -147,3 +147,66 @@ func TestParseRevocationIDsSupportsFlatAndEnvelopePayloads(t *testing.T) {
 		t.Fatal("expected error when both agent_id and node_id missing")
 	}
 }
+
+func TestCachedVerifierClearFlushesAllEntries(t *testing.T) {
+	var calls atomic.Int32
+	cv := NewCachedVerifier(stubVerifier{fn: func(context.Context, string) (Principal, error) {
+		calls.Add(1)
+		return Principal{AgentID: "agent-clear", NodeID: "node-clear", Scope: "otlp.write"}, nil
+	}}, CacheOptions{TTL: 30 * time.Second})
+
+	if _, err := cv.Verify(context.Background(), "token-clear-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cv.Verify(context.Background(), "token-clear-2"); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expected 2 calls, got %d", calls.Load())
+	}
+	cv.Clear()
+	if _, err := cv.Verify(context.Background(), "token-clear-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cv.Verify(context.Background(), "token-clear-2"); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 4 {
+		t.Fatalf("expected 4 calls after Clear(), got %d", calls.Load())
+	}
+}
+
+func TestCachedVerifierEvictDuringInflightDoesNotReCache(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	cv := NewCachedVerifier(stubVerifier{fn: func(context.Context, string) (Principal, error) {
+		n := calls.Add(1)
+		if n == 1 {
+			close(started)
+			<-release
+		}
+		return Principal{AgentID: "agent-race", NodeID: "node-race", Scope: "otlp.write"}, nil
+	}}, CacheOptions{TTL: 30 * time.Second})
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := cv.Verify(context.Background(), "token-race")
+		done <- err
+	}()
+
+	<-started
+	cv.Evict("agent-race", "")
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("first verify failed: %v", err)
+	}
+
+	// Because Evict ran while the first Verify was in flight, its result must NOT have been cached.
+	if _, err := cv.Verify(context.Background(), "token-race"); err != nil {
+		t.Fatalf("second verify failed: %v", err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expected stale in-flight result not to be cached (want 2 upstream calls), got %d", calls.Load())
+	}
+}

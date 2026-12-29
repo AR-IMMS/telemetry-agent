@@ -65,8 +65,14 @@ type dependencies struct {
 		context.Context,
 		agentinstallation.Options,
 	) (agentinstallation.Layout, error)
-	uninstallAgent agentUninstallFunc
+	uninstallAgent           agentUninstallFunc
+	prepareUninstallNotifier uninstallNotifierPreparer
 }
+
+type uninstallNotifierPreparer func(
+	statePath string,
+	stderr io.Writer,
+) *preparedRemoteUninstall
 
 type agentUninstallFunc func(
 	context.Context,

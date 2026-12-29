@@ -299,6 +299,7 @@ func runUninstall(
 		*statePath,
 		*timeout,
 		*purge,
+		*skipRemoteNotify,
 		deps.currentExecutable,
 		stdout,
 		stderr,
@@ -320,8 +321,13 @@ func runUninstall(
 		}
 	}
 
+	var preparedNotify *preparedRemoteUninstall
 	if !*skipRemoteNotify {
-		notifyRemoteUninstallBestEffort(ctx, *statePath, *purge, stderr)
+		prepare := deps.prepareUninstallNotifier
+		if prepare == nil {
+			prepare = prepareRemoteUninstallNotifier
+		}
+		preparedNotify = prepare(*statePath, stderr)
 	}
 
 	if err := uninstallAgent(ctx, *statePath, *timeout); err != nil {
@@ -330,12 +336,21 @@ func runUninstall(
 		return 1
 	}
 
+	var purgeErr error
 	if *purge {
-		if err := purgeAgentStateAndCredentials(*statePath, supervisorStateDir); err != nil {
-			fmt.Fprintf(stderr, "purge Agent state and credentials: %v\n", err)
+		purgeErr = purgeAgentStateAndCredentials(*statePath, supervisorStateDir)
+	}
 
-			return 1
-		}
+	if preparedNotify != nil {
+		preparedNotify.Notify(ctx, *purge && purgeErr == nil, stderr)
+	}
+
+	if purgeErr != nil {
+		fmt.Fprintf(stderr, "purge Agent state and credentials: %v\n", purgeErr)
+
+		return 1
+	}
+	if *purge {
 		fmt.Fprintln(stdout, "Agent uninstall and purge complete")
 		return 0
 	}

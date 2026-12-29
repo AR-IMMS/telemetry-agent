@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ar-imms/telemetry-agent/internal/agentstate"
 	agenthealth "github.com/ar-imms/telemetry-agent/internal/health"
+	collectordomain "github.com/ar-imms/telemetry-agent/internal/runtime/collector/domain"
 )
 
 func TestRunStatusSeparatesRuntimeReadinessFromDelivery(t *testing.T) {
@@ -150,5 +152,18 @@ func TestRunStatusJSONEmitsStructuredDiagnosticsWhenEndpointUnavailable(t *testi
 	}
 	if !strings.Contains(stdout.String(), `"diagnostics"`) || !strings.Contains(stdout.String(), `"health_error": "timeout"`) {
 		t.Fatalf("unexpected JSON status output:\n%s", stdout.String())
+	}
+}
+
+func TestCollectSelfDiagnosticsDerivesCustomCollectorMetricsURL(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "state.db")
+	saveTestState(t, newAgentStateStore(statePath), agentstate.State{
+		Collector: collectordomain.CollectorContext{
+			HealthEndpoint: "http://127.0.0.1:13143/",
+		},
+	})
+	report := collectSelfDiagnostics(context.Background(), statePath, "http://127.0.0.1:13143/", nil)
+	if report.Telemetry.MetricsEndpoint != "http://127.0.0.1:13145/metrics" {
+		t.Fatalf("Telemetry.MetricsEndpoint=%q, want http://127.0.0.1:13145/metrics", report.Telemetry.MetricsEndpoint)
 	}
 }

@@ -218,6 +218,30 @@ func TestEnsureMinimalConfigs(t *testing.T) {
 	}
 }
 
+func TestEnsureMinimalConfigsCustomHealthPortPreservesDerivedSelfMetrics(t *testing.T) {
+	dir := t.TempDir()
+	localPath, _, err := EnsureMinimalConfigsWithHealthEndpoint(dir, "http://127.0.0.1:13143/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := readFileForTest(t, localPath)
+	if !strings.Contains(content, "127.0.0.1:13143") {
+		t.Fatalf("expected custom health endpoint 127.0.0.1:13143 in:\n%s", content)
+	}
+	if !strings.Contains(content, "port: 13145") {
+		t.Fatalf("expected derived self-metrics port 13145 in:\n%s", content)
+	}
+	if strings.Contains(content, "level: none") {
+		t.Fatalf("expected self-metrics to stay enabled on custom port, got:\n%s", content)
+	}
+	if got := DeriveCollectorMetricsEndpoint("http://127.0.0.1:13143/"); got != "http://127.0.0.1:13145/metrics" {
+		t.Fatalf("DeriveCollectorMetricsEndpoint() = %q, want http://127.0.0.1:13145/metrics", got)
+	}
+	if got := DeriveCollectorMetricsEndpoint(""); got != "http://127.0.0.1:13135/metrics" {
+		t.Fatalf("DeriveCollectorMetricsEndpoint(\"\") = %q, want http://127.0.0.1:13135/metrics", got)
+	}
+}
+
 func TestBuildAgentAttributesFull_EmitsHostHardwareAttributes(t *testing.T) {
 	attrs := BuildAgentAttributesFull("windows", "amd64", "DESKTOP-WIN11", "prod", nil, nil, HostHardwareAttributes{
 		OSVersion:    "Windows 11 Pro 23H2",

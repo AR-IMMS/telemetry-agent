@@ -76,6 +76,9 @@ func runManagedSupervisorOnce(ctx context.Context, statePath, credentialReferenc
 	if !managed.Enabled || strings.TrimSpace(managed.BinaryPath) == "" || strings.TrimSpace(managed.OpAMPServerURL) == "" || strings.TrimSpace(managed.StateDirectory) == "" {
 		return fmt.Errorf("enabled OpAMP Supervisor runtime context is incomplete")
 	}
+	if err := checkHealthPortAvailable(collector.HealthEndpoint); err != nil {
+		return err
+	}
 	credentials := credentialstore.New(statePath)
 	tokenPath := ""
 	if credentialReference != "" {

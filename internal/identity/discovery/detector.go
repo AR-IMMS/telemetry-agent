@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"net"
+	"runtime"
 	"slices"
 	"time"
 )
@@ -167,6 +168,7 @@ func (d Detector) Scan(ctx context.Context) Report {
 	}
 
 	return Report{
+		OS:             runtime.GOOS,
 		DockerAccess:   dockerAccess,
 		DetectedStacks: all,
 		ScannedAt:      nowFn().UTC(),
