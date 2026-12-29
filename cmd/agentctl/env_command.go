@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 
 	credentialstore "github.com/ar-imms/telemetry-agent/internal/identity/credentials"
+	"github.com/ar-imms/telemetry-agent/internal/identity/secrets"
 	agentlifecycle "github.com/ar-imms/telemetry-agent/internal/runtime/collector/activation"
 	agentservice "github.com/ar-imms/telemetry-agent/internal/runtime/service"
 )
@@ -197,21 +197,26 @@ func runEnvList(args []string, stdout, stderr io.Writer) int {
 		return usageError(stderr, flags, "--state-path must not be empty")
 	}
 
-	entries, err := loadExistingCollectorEnvMap(*statePath)
+	provider, err := secrets.BuildDefaultProvider(*statePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "env list: %v\n", err)
 		return 1
 	}
-	names := make([]string, 0, len(entries))
-	for k := range entries {
-		names = append(names, k)
+	keySources, err := provider.ListKeySources(context.Background())
+	if err != nil {
+		fmt.Fprintf(stderr, "env list: %v\n", err)
+		return 1
 	}
-	slices.Sort(names)
+	names := make([]string, 0, len(keySources))
+	for _, ks := range keySources {
+		names = append(names, ks.Key)
+	}
 
 	if *jsonOutput {
 		payload := struct {
-			Variables []string `json:"variables"`
-		}{Variables: names}
+			Variables []string            `json:"variables"`
+			Sources   []secrets.KeySource `json:"sources,omitempty"`
+		}{Variables: names, Sources: keySources}
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(payload); err != nil {
@@ -221,8 +226,8 @@ func runEnvList(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	for _, name := range names {
-		fmt.Fprintln(stdout, name)
+	for _, ks := range keySources {
+		fmt.Fprintf(stdout, "%s  [%s]\n", ks.Key, ks.Source)
 	}
 	return 0
 }

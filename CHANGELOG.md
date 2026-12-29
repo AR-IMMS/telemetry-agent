@@ -1,3 +1,13 @@
+## [0.2.5] - 2026-12-29
+
+### Added
+- **Best-effort remote uninstall notification (`POST /v1/agents/self/uninstall`):** `agentctl uninstall` (and the interactive TUI uninstall action) now notifies Fleet Manager using the active OpAMP bearer token before local teardown so bindings and credentials auto-revoke cleanly. Pass `--skip-remote-notify` to bypass; offline or server failures emit a warning and remain non-blocking.
+- **Host stack auto-discovery (`agentctl discovery`):** Added `internal/identity/discovery` (Docker containers, local processes, and listening TCP port fallback) and a periodic fingerprint-deduplicated reporter loop submitting secret-free snapshots to Fleet Manager.
+- **Pluggable `SecretProvider` chain (`internal/identity/secrets`):** Added `env_file`, `file_dir`, and `vault_kv2` providers wired into Collector environment resolution, `arimms.env_keys`, and `agentctl env`.
+
+### Fixed
+- **`otlp-ingress` NATS cache eviction:** Evicts cached OTLP principals immediately on `fleet.agent.uninstalled` and `fleet.otlp.credential_rotated` events.
+
 ## [0.2.4] - 2026-12-27
 
 ### Added

@@ -139,6 +139,10 @@ func TestParseRevocationIDsSupportsFlatAndEnvelopePayloads(t *testing.T) {
 	if err != nil || a != "" || n != "n2" {
 		t.Fatalf("envelope parse failed: a=%q n=%q err=%v", a, n, err)
 	}
+	a, n, err = ParseRevocationIDs([]byte(`{"agent_id":"agent-rotated","reason":"otlp_credential_rotated"}`))
+	if err != nil || a != "agent-rotated" || n != "" {
+		t.Fatalf("rotation payload parse failed: a=%q n=%q err=%v", a, n, err)
+	}
 	if _, _, err := ParseRevocationIDs([]byte(`{"reason":"test"}`)); err == nil {
 		t.Fatal("expected error when both agent_id and node_id missing")
 	}

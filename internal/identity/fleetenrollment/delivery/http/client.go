@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ar-imms/telemetry-agent/internal/identity/discovery"
 	"github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/application"
 	"github.com/ar-imms/telemetry-agent/internal/identity/fleetenrollment/domain"
 )
@@ -258,6 +259,80 @@ func (c httpClient) ReportPackageStatus(ctx context.Context, origin domain.Origi
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == nethttp.StatusNoContent || response.StatusCode == nethttp.StatusOK {
+		return nil
+	}
+	return decodeProblem(response)
+}
+
+// UninstallNotifyRequest describes a best-effort agent-initiated uninstall notification.
+type UninstallNotifyRequest struct {
+	Reason       string `json:"reason"`
+	AgentVersion string `json:"agent_version,omitempty"`
+	Purge        bool   `json:"purge,omitempty"`
+}
+
+// NotifyUninstall sends a best-effort POST /v1/agents/self/uninstall authenticated
+// with the agent's OpAMP bearer token. 200, 204, 401, and 404 are treated as clean
+// completion (already revoked or absent).
+func (c httpClient) NotifyUninstall(ctx context.Context, origin domain.Origin, opampToken string, req UninstallNotifyRequest) error {
+	if _, err := domain.ParseOrigin(origin.String()); err != nil {
+		return err
+	}
+	if strings.TrimSpace(opampToken) == "" {
+		return fmt.Errorf("OpAMP bearer token is required")
+	}
+	if strings.TrimSpace(req.Reason) == "" {
+		req.Reason = "AGENT_UNINSTALLED"
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		return fmt.Errorf("encode uninstall notify request")
+	}
+	request, err := nethttp.NewRequestWithContext(ctx, nethttp.MethodPost, origin.String()+"/v1/agents/self/uninstall", bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("create uninstall notify request")
+	}
+	request.Header.Set("Authorization", "Bearer "+opampToken)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json, application/problem+json")
+	response, err := c.client.Do(request)
+	if err != nil {
+		return fmt.Errorf("send uninstall notify request: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	switch response.StatusCode {
+	case nethttp.StatusOK, nethttp.StatusNoContent, nethttp.StatusUnauthorized, nethttp.StatusNotFound:
+		return nil
+	default:
+		return decodeProblem(response)
+	}
+}
+
+// ReportDiscovery submits a secret-free host stack auto-discovery snapshot to Fleet Manager.
+func (c httpClient) ReportDiscovery(ctx context.Context, origin domain.Origin, opampToken string, report discovery.Report) error {
+	if _, err := domain.ParseOrigin(origin.String()); err != nil {
+		return err
+	}
+	if strings.TrimSpace(opampToken) == "" {
+		return fmt.Errorf("OpAMP bearer token is required")
+	}
+	body, err := json.Marshal(report)
+	if err != nil {
+		return fmt.Errorf("encode discovery report request")
+	}
+	request, err := nethttp.NewRequestWithContext(ctx, nethttp.MethodPost, origin.String()+"/v1/agents/self/discovery", bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("create discovery report request")
+	}
+	request.Header.Set("Authorization", "Bearer "+opampToken)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json, application/problem+json")
+	response, err := c.client.Do(request)
+	if err != nil {
+		return fmt.Errorf("send discovery report request: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode == nethttp.StatusOK || response.StatusCode == nethttp.StatusNoContent {
 		return nil
 	}
 	return decodeProblem(response)

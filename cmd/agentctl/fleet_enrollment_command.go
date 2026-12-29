@@ -281,6 +281,27 @@ func startFleetOTLPRotationLoop(ctx context.Context, statePath string) {
 	loop.Run(ctx)
 }
 
+func startFleetDiscoveryLoop(ctx context.Context, statePath string) {
+	state, err := newAgentStateStore(statePath).Load()
+	if err != nil {
+		return
+	}
+	fleetClient, err := fleethttp.NewClientWithCA(&http.Client{Timeout: fleetEnrollmentRequestTimeout}, strings.TrimSpace(state.Supervisor.ServerCAFile))
+	if err != nil {
+		return
+	}
+	discClient, ok := fleetClient.(application.DiscoveryClient)
+	if !ok {
+		return
+	}
+	loop := application.DiscoveryLoop{
+		Repository:  newAgentFleetEnrollmentStore(statePath),
+		Credentials: credentialstore.New(statePath),
+		Client:      discClient,
+	}
+	loop.Run(ctx)
+}
+
 func startFleetUpgradeLoop(ctx context.Context, statePath string, gate *agentlifecycle.SupervisorUpgradeGate) {
 	loop, err := buildFleetUpgradeLoop(statePath, "", false)
 	if err != nil {

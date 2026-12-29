@@ -42,6 +42,7 @@ Setup & Lifecycle:
   uninstall   Stop and remove the Agent (--purge wipes state & certs) [Admin/root].
 
 Inspect & Troubleshoot:
+  discovery   Detect running host stacks and Docker workloads (--json for scripts).
   status      Quick health summary (--watch for live TUI, --json for scripts).
   doctor      Deep diagnostics with component evidence and remediation hints.
   logs        Show recent Agent service logs (--lines N).
@@ -105,6 +106,9 @@ func runLegacy(
 	case "env":
 		return runEnv(ctx, args[1:], stdout, stderr, deps)
 
+	case "discovery":
+		return runDiscovery(ctx, args[1:], stdout, stderr)
+
 	case "service":
 		return runService(ctx, args[1:], stdout, stderr, deps)
 
@@ -143,7 +147,7 @@ func runLegacy(
 }
 
 func suggestCommand(input string) string {
-	known := []string{"status", "doctor", "logs", "dependency", "enroll", "env", "install", "upgrade", "uninstall", "run", "version", "help"}
+	known := []string{"status", "doctor", "discovery", "logs", "dependency", "enroll", "env", "install", "upgrade", "uninstall", "run", "version", "help"}
 	best, bestDist := "", 3
 	for _, candidate := range known {
 		d := editDistance(input, candidate)

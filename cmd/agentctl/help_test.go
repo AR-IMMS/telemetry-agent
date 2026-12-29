@@ -22,6 +22,7 @@ Setup & Lifecycle:
   uninstall   Stop and remove the Agent (--purge wipes state & certs) [Admin/root].
 
 Inspect & Troubleshoot:
+  discovery   Detect running host stacks and Docker workloads (--json for scripts).
   status      Quick health summary (--watch for live TUI, --json for scripts).
   doctor      Deep diagnostics with component evidence and remediation hints.
   logs        Show recent Agent service logs (--lines N).

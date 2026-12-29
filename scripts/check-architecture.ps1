@@ -41,6 +41,7 @@ try {
         "$modulePath/internal/runtime/opamp",
         "$modulePath/internal/runtime/process",
         "$modulePath/internal/identity/credentials",
+        "$modulePath/internal/identity/secrets",
         "$modulePath/internal/identity/fleetenrollment/sqlite",
         "$modulePath/internal/identity/sqlite",
         "$modulePath/internal/operations/dockeradapter",
