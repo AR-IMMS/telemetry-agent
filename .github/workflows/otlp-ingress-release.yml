@@ -39,6 +39,14 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
 
+      - name: Verify clean git working tree
+        run: |
+          if [ -n "$(git status --porcelain --ignore-submodules=none)" ]; then
+            echo "::error::Working tree is dirty; refusing to publish otlp-ingress release image."
+            git status --short --ignore-submodules=none
+            exit 1
+          fi
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
