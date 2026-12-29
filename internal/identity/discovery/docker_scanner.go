@@ -118,6 +118,12 @@ func endpointHintFromPorts(stack string, ports []int) string {
 		preferred = 27017
 	case StackRedis:
 		preferred = 6379
+	case StackMySQL:
+		preferred = 3306
+	case StackNginx:
+		preferred = 80
+	case StackKafka:
+		preferred = 9092
 	}
 	for _, p := range ports {
 		if p == preferred {

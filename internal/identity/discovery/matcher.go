@@ -1,7 +1,6 @@
 package discovery
 
 import (
-	"path"
 	"strings"
 )
 
@@ -42,74 +41,35 @@ func NormalizeImageRepo(raw string) string {
 	return strings.ToLower(strings.TrimSpace(img))
 }
 
-// MatchDockerImage classifies a container image into a canonical Fleet stack
-// or ("unknown", false, repoName) for unsupported workloads.
+// MatchDockerImage classifies a container image using the embedded DefaultRules.
 func MatchDockerImage(rawImage string) (stack string, supported bool, normalizedName string) {
-	repo := NormalizeImageRepo(rawImage)
+	rule, repo, matched := DefaultRules().MatchImage(rawImage)
 	if repo == "" {
 		return StackUnknown, false, ""
 	}
-	base := path.Base(repo)
-	switch {
-	case isPostgreSQLRepo(repo, base):
-		return StackPostgreSQL, true, base
-	case isMongoDBRepo(repo, base):
-		return StackMongoDB, true, base
-	case isRedisRepo(repo, base):
-		return StackRedis, true, base
-	default:
-		if len(repo) > 128 {
-			repo = repo[:128]
-		}
-		return StackUnknown, false, repo
+	if !matched {
+		return StackUnknown, false, truncateString(repo, 128)
 	}
-}
-
-func isPostgreSQLRepo(repo, base string) bool {
-	if strings.Contains(repo, "bitnami/postgresql") || strings.Contains(repo, "postgres") || strings.Contains(repo, "postgis") || strings.Contains(repo, "timescaledb") {
-		// Exclude exporters/proxies that aren't database servers themselves.
-		if strings.Contains(base, "exporter") || strings.Contains(base, "pgbouncer") || strings.Contains(base, "pgadmin") {
-			return false
-		}
-		return true
+	if !rule.Supported {
+		return rule.Stack, false, truncateString(repo, 128)
 	}
-	return false
-}
-
-func isMongoDBRepo(repo, base string) bool {
-	if strings.Contains(base, "exporter") || strings.Contains(base, "express") || strings.Contains(base, "compass") {
-		return false
-	}
-	return base == "mongo" || base == "mongodb" ||
-		strings.Contains(repo, "bitnami/mongodb") ||
-		strings.Contains(repo, "percona/percona-server-mongodb") ||
-		strings.Contains(repo, "mongodb/mongodb-community-server") ||
-		strings.Contains(repo, "mongodb/mongodb-enterprise-server")
-}
-
-func isRedisRepo(repo, base string) bool {
-	if strings.Contains(base, "exporter") || strings.Contains(base, "insight") || strings.Contains(base, "commander") {
-		return false
-	}
-	return base == "redis" || base == "redis-stack" || base == "redis-stack-server" || base == "valkey" ||
-		strings.Contains(repo, "bitnami/redis") ||
-		strings.Contains(repo, "bitnami/valkey")
+	return rule.Stack, true, truncateString(repoBase(repo), 128)
 }
 
 // MatchProcessName classifies a host process name into a supported Fleet stack.
 func MatchProcessName(procName string) (string, bool) {
-	name := strings.ToLower(strings.TrimSpace(procName))
-	name = strings.TrimSuffix(name, ".exe")
-	switch name {
-	case "postgres", "postmaster":
-		return StackPostgreSQL, true
-	case "mongod", "mongos":
-		return StackMongoDB, true
-	case "redis-server", "valkey-server":
-		return StackRedis, true
-	default:
+	rule, _, matched := DefaultRules().MatchProcess(procName, "")
+	if !matched || !rule.Supported {
 		return "", false
 	}
+	return rule.Stack, true
+}
+
+func repoBase(repo string) string {
+	if idx := strings.LastIndex(repo, "/"); idx != -1 && idx+1 < len(repo) {
+		return repo[idx+1:]
+	}
+	return repo
 }
 
 func defaultEndpointForStack(stack string) string {
@@ -120,6 +80,16 @@ func defaultEndpointForStack(stack string) string {
 		return "127.0.0.1:27017"
 	case StackRedis:
 		return "127.0.0.1:6379"
+	case StackMySQL:
+		return "127.0.0.1:3306"
+	case StackNginx:
+		return "127.0.0.1:80"
+	case StackKafka:
+		return "127.0.0.1:9092"
+	case StackClickHouse:
+		return "127.0.0.1:8123"
+	case StackRabbitMQ:
+		return "127.0.0.1:5672"
 	default:
 		return ""
 	}
@@ -127,8 +97,12 @@ func defaultEndpointForStack(stack string) string {
 
 func truncateString(s string, max int) string {
 	s = strings.TrimSpace(s)
-	if len(s) > max {
-		return s[:max]
+	if len(s) <= max {
+		return s
 	}
-	return s
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	return string(runes[:max])
 }
