@@ -32,9 +32,9 @@ export AR_IMMS_FLEET_INVITATION_TOKEN="<invitation-token>"
 curl -fsSL "https://<core-host>/api/v1/fleet/bootstrap/install.sh" | sudo -E bash
 ```
 
-### Manual Install (`v0.2.4` Release Binaries)
+### Manual Install (`v0.2.7` Release Binaries)
 
-Download `agentctl-windows-amd64.exe` / `agentctl-linux-amd64` and `SHA256SUMS.txt` from [GitHub Releases (`v0.2.4`)](https://github.com/AR-IMMS/telemetry-agent/releases/tag/v0.2.4), verify SHA-256, then run:
+Download `agentctl-windows-amd64.exe` / `agentctl-linux-amd64` and `SHA256SUMS.txt` from [GitHub Releases (`v0.2.7`)](https://github.com/AR-IMMS/telemetry-agent/releases/tag/v0.2.7), verify SHA-256, then run:
 
 ### Windows (`amd64` — Administrator PowerShell)
 
